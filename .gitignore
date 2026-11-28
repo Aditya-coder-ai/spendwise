@@ -1,14 +1,4 @@
-# Byte-compiled / optimized / DLL files
-__pycache__/
-*.py[cod]
-*$py.class
-
-# Virtual environments
-.venv/
-venv/
-env/
-
-# SQLite databases and WAL/SHM sidecar files
+# Local SQLite databases, WAL/SHM sidecars & private financial data
 *.db
 *.db-wal
 *.db-shm
@@ -16,6 +6,22 @@ env/
 *.sqlite3
 *.sqlite-wal
 *.sqlite-shm
+spendwise.db
+
+# Secrets & environment variables
+.env
+.env.*
+*.pem
+*.key
+.streamlit/secrets.toml
+
+# Python virtual environments & caches
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
 
 # Pytest and coverage artifacts
 .pytest_cache/
@@ -25,7 +31,7 @@ htmlcov/
 coverage.xml
 
 # IDE and OS files
-.vscode/
-.idea/
 .DS_Store
 Thumbs.db
+.vscode/
+.idea/

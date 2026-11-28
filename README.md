@@ -1,27 +1,89 @@
-# SpendWise — Backend & SQLite Database Layer
+# SpendWise — Personal Finance Management App
 
-SpendWise is a personal finance application backed by SQLite and exposed to a Streamlit UI through plain, framework-agnostic Python functions. No module under `database/`, `repositories/`, or `backend/` imports Streamlit.
+SpendWise is a light-themed, card-based personal finance management application built with **Python**, **Streamlit**, **SQLite**, **pandas**, and **Plotly**. It uses Indian currency formatting (`₹24,093.00`) by default and keeps all financial records locally.
+
+> This branch (`frontend/streamlit-ui`) adds the complete Streamlit frontend application alongside the repository's `backend/`, `database/`, and `repositories/` layers without modifying any existing backend files.
 
 ---
 
-## Architecture & Layering
+## Streamlit UI Features
 
-Dependencies point strictly downward:
+- **Dashboard**: Summary cards (Account Balance with privacy toggle, Monthly Expenses with month-over-month indicator, Total Investments with trend line, Savings Goal with progress ring), Monthly Expenses bar chart (`Last 6 months` / `This year`), Top Categories donut chart, Recent Transactions table, and Bills & Subscriptions preview.
+- **All Expenses**: Full transaction ledger with inline validation, search, category/type/date range filters, editing, pagination, and two-step delete confirmation.
+- **Budgets**: Monthly category limits with live progress bars and accessible status labels (`On track`, `Near limit`, `Over budget`).
+- **Bills & Subscriptions**: Recurring bill schedule with upcoming/overdue highlights and one-click "Mark Paid" cycle advancement.
+- **Investments**: Manual holdings ledger and asset-type allocation chart (no fabricated live market prices).
+- **Cards**: Safe payment card directory storing only nickname, issuer, network, card type, and last 4 digits (full card numbers, CVVs, and PINs are rejected).
+- **Goals**: Savings targets with progress rings, contributions, and primary goal pinning.
+- **Insights & Analytics**: Descriptive spending summaries, Income vs. Expense comparison, Savings Trend chart, and CSV export.
+- **Settings & Help Center**: Custom display name greeting, currency preference, demo sample data loader, data reset, and built-in help topics.
+
+---
+
+## Quick Start (Streamlit App)
+
+1. **Create a virtual environment** (recommended):
+
+   ```powershell
+   python -m venv .venv
+   ```
+
+2. **Install dependencies**:
+
+   ```powershell
+   # Standard (with activated venv)
+   pip install -r requirements.txt
+
+   # Or directly via the venv Python on Windows PowerShell (works even if script activation is restricted)
+   .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+   ```
+
+3. **Run SpendWise**:
+
+   ```powershell
+   # Standard
+   streamlit run main.py
+
+   # Or directly via the venv Python on Windows
+   .\.venv\Scripts\python.exe -m streamlit run main.py
+   ```
+
+4. **Run Tests**:
+
+   ```powershell
+   # Run full suite (backend + UI tests)
+   .\.venv\Scripts\python.exe -m pytest
+
+   # Or run UI tests directly
+   .\.venv\Scripts\python.exe -m unittest tests/test_spendwise.py -v
+   ```
+
+---
+
+## Frontend File Overview
 
 ```text
-Streamlit UI (app.py / pages — out of scope here)
-    │
-    ▼
-backend/           Business logic, validation, money math, error translation
-    │
-    ▼
-repositories/      Parameterized SQL data access only (returns plain dicts)
-    │
-    ▼
-database/          Connection factory, PRAGMAs, migrations, schema & seed data
+SpendWise/
+├── main.py             # Entry point, wide layout config, sidebar nav, header, routing
+├── ui_database.py      # UI SQLite layer (transactions, budgets, bills, investments, goals, cards, settings)
+├── styles.py           # Design tokens, shared CSS, Indian currency formatter, UI helpers
+├── dashboard.py        # Dashboard cards, Plotly charts, recent activity & bills preview
+├── transactions.py     # Add, edit, delete, search, and filter transactions
+├── budgets.py          # Category budget creation and tracking
+├── reports.py          # Insights and Analytics views + CSV export
+├── planning.py         # Bills & Subscriptions, Investments, Cards, and Goals pages
+├── account_pages.py    # Settings and Help Center pages
+├── assets/logo.png     # SpendWise brand mark
+├── .streamlit/config.toml
+├── tests/test_spendwise.py
+└── design.md
 ```
 
-### Project Layout
+---
+
+## Backend & SQLite Database Layer (`origin/main`)
+
+The repository also includes a framework-agnostic Python backend (`backend/`, `repositories/`, `database/`) with `pytest` coverage:
 
 ```text
 spendwise/
@@ -38,7 +100,7 @@ spendwise/
 │   ├── transaction_repository.py   # Transaction CRUD, search, dashboard & report SQL
 │   └── budget_repository.py        # Monthly budget upsert & spend aggregation SQL
 ├── backend/
-│   ├── __init__.py                 # Stable public API surface for Streamlit
+│   ├── __init__.py                 # Stable public API surface
 │   ├── _db_errors.py               # Internal sqlite3/ValueError -> SpendWiseError mapper
 │   ├── config.py                   # Constants, limits & SPENDWISE_DB_PATH resolution
 │   ├── exceptions.py               # SpendWiseError hierarchy
@@ -49,209 +111,18 @@ spendwise/
 │   ├── budget_service.py           # Overall monthly budget & alert calculation
 │   ├── dashboard_service.py        # Dashboard & monthly summaries
 │   └── report_service.py           # Monthly/range reports, trends & Pandas DataFrames
-├── tests/
-│   ├── conftest.py                 # Isolated temp SQLite fixtures & deterministic dates
-│   ├── test_architecture_imports.py
-│   ├── test_budgets.py
-│   ├── test_categories.py
-│   ├── test_config.py
-│   ├── test_dashboard.py
-│   ├── test_database.py
-│   ├── test_exceptions.py
-│   ├── test_integration_contract.py
-│   ├── test_money.py
-│   ├── test_reports.py
-│   ├── test_transactions.py
-│   └── test_validators.py
-├── pytest.ini
-├── requirements.txt
-└── README.md
+└── pytest.ini
 ```
 
----
-
-## Setup & Running Tests
-
-### 1. Install Dependencies
-
-```bash
-pip install -r requirements.txt
-```
-
-### 2. Database Configuration
-
-- Default path: `<project_root>/spendwise.db`
-- Override via environment variable: `SPENDWISE_DB_PATH=/path/to/spendwise.db`
-- Or pass `db_path=...` explicitly to any backend service or `database.initialize_database(db_path=...)`.
-- Every connection configures `PRAGMA foreign_keys = ON`, `PRAGMA busy_timeout = 5000`, `PRAGMA journal_mode = WAL`, and `PRAGMA synchronous = NORMAL`, and closes deterministically on exit.
-
-### 3. Run Tests & Coverage
+Run backend & full test suite with coverage:
 
 ```bash
 pytest
 pytest --cov=backend --cov=repositories --cov-report=term-missing
 ```
 
----
+## Privacy & Security
 
-## Cross-Cutting Guarantees
-
-- **Money representation**: All monetary amounts are stored as positive integer **paise** (`1` INR = `100` paise; maximum `₹99,99,99,999.99` / `99_999_999_999` paise). Conversions use `decimal.Decimal` with `ROUND_HALF_UP`. `float` and `bool` inputs are rejected.
-- **Formatting**: `format_inr(paise)` formats Indian digit grouping (`12345678` → `₹1,23,456.78`, `-5000` → `-₹50.00`).
-- **Dates & timestamps**:
-  - Transaction dates use strict `YYYY-MM-DD` validated as real calendar dates (including leap years). Future-dated transactions are allowed by default (`ALLOW_FUTURE_TRANSACTIONS = True` in `backend/config.py`, overridable per call via `allow_future=False` + injectable `today`).
-  - Budget months use strict `YYYY-MM`.
-  - `created_at` and `updated_at` are ISO-8601 UTC timestamps generated by the backend.
-- **Database constraints & triggers**:
-  - `categories`: unique `(name COLLATE NOCASE, transaction_type)`; seeded idempotently with 5 income defaults (`Salary`, `Business`, `Freelance`, `Investment`, `Other Income`) and 9 expense defaults (`Food`, `Transportation`, `Shopping`, `Education`, `Entertainment`, `Healthcare`, `Bills`, `Rent`, `Other Expense`). Default categories cannot be renamed or deleted.
-  - `transactions`: `FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE RESTRICT`, optional unique non-NULL `idempotency_key`, `BEFORE INSERT` / `BEFORE UPDATE` triggers enforcing `category.transaction_type == transaction.transaction_type`.
-  - `budgets`: overall monthly spending limit (`UNIQUE(month)`), not per-category.
-- **Pandas isolation**: `pandas` is imported exclusively inside `backend/report_service.py` for the optional DataFrame helpers; all core APIs return plain `TypedDict`-typed dicts and lists.
-
----
-
-## Public Backend API Contract (`from backend import ...`)
-
-### Exceptions (`backend/exceptions.py`)
-
-All backend failures raise a subclass of `SpendWiseError` whose `str(exc)` is safe to display in Streamlit (technical details live in `exc.details` and server logs only):
-
-- `SpendWiseError`
-  - `ValidationError` — invalid user inputs, amounts, dates, IDs, filters, or paths
-  - `NotFoundError` — requested transaction or category ID does not exist
-  - `DuplicateError` — duplicate category name within type or conflicting `idempotency_key`
-  - `IntegrityError` — category/type mismatch, deleting/renaming default categories, deleting in-use categories
-  - `DatabaseError` — unexpected SQLite/persistence failure
-
-### Categories
-
-- `get_categories(transaction_type=None, *, db_path=None) -> list[Category]`
-- `get_income_categories(*, db_path=None) -> list[Category]`
-- `get_expense_categories(*, db_path=None) -> list[Category]`
-- `get_category_by_id(category_id, *, db_path=None) -> Category`
-- `add_category(name, transaction_type, *, db_path=None) -> Category`
-- `rename_category(category_id, new_name, *, db_path=None) -> Category`
-- `delete_category(category_id, *, db_path=None) -> None`
-- `reassign_and_delete_category(category_id, target_category_id, *, db_path=None) -> int`
-
-`Category` keys: `id`, `name`, `transaction_type`, `is_default`, `created_at`.
-
-### Transactions
-
-- `add_transaction(title, amount, transaction_type, category_id, transaction_date, notes=None, *, idempotency_key=None, today=None, allow_future=True, db_path=None) -> Transaction`
-  - `idempotency_key=None`: creates normally (identical manual entries are never auto-deduped).
-  - Reused `idempotency_key` + identical payload: returns existing `Transaction` (idempotent replay).
-  - Reused `idempotency_key` + different payload: raises `DuplicateError`.
-- `get_transactions(search=None, category_id=None, transaction_type=None, start_date=None, end_date=None, limit=None, offset=0, *, sort_by="transaction_date", sort_order="DESC", db_path=None) -> list[Transaction]`
-- `get_transaction_by_id(transaction_id, *, db_path=None) -> Transaction`
-- `get_recent_transactions(limit=10, *, db_path=None) -> list[Transaction]`
-- `update_transaction(transaction_id, *, today=None, allow_future=True, db_path=None, **fields) -> Transaction`
-  - Partial updates allowed for: `title`, `amount`, `transaction_type`, `category_id`, `transaction_date`, `notes`.
-- `delete_transaction(transaction_id, *, db_path=None) -> None`
-
-`Transaction` keys: `id`, `title`, `amount_paise`, `amount_formatted`, `transaction_type`, `category_id`, `category_name`, `transaction_date`, `notes`, `idempotency_key`, `created_at`, `updated_at`.
-
-### Budgets
-
-- `set_monthly_budget(month, amount, *, db_path=None) -> Budget` (upsert semantics)
-- `get_monthly_budget(month, *, db_path=None) -> Budget | None`
-- `calculate_budget_status(month, thresholds=(80, 100), *, db_path=None) -> BudgetStatus`
-  - Returns `has_budget=False` (with `budget_paise=None`, `remaining_paise=None`, `utilization_pct=None`, `alerts=[]`) if no budget exists for `month`.
-
-`BudgetStatus` keys: `month`, `has_budget`, `budget_paise`, `budget_formatted`, `spent_paise`, `spent_formatted`, `remaining_paise`, `remaining_formatted`, `utilization_pct`, `alerts`, `is_overspent`.
-
-### Dashboard
-
-- `get_dashboard_summary(month=None, *, today=None, recent_limit=10, thresholds=(80, 100), db_path=None) -> DashboardSummary`
-- `get_monthly_summary(month, *, db_path=None) -> MonthlySummary`
-- `get_recent_transactions(limit=10, *, db_path=None) -> list[Transaction]`
-
-### Reports
-
-- `get_monthly_report(month, *, db_path=None) -> MonthlyReport`
-- `get_category_expense_summary(start_date, end_date, *, db_path=None) -> CategoryExpenseSummary`
-- `get_spending_trends(months=6, *, end_month=None, today=None, db_path=None) -> list[MonthlyTrendPoint]` (zero-filled across missing months)
-- `get_date_range_summary(start_date, end_date, *, db_path=None) -> DateRangeSummary`
-- `get_spending_trends_dataframe(...) -> pandas.DataFrame`
-- `get_category_expense_dataframe(start_date, end_date, *, db_path=None) -> pandas.DataFrame`
-
-### Money Helpers
-
-- `rupees_to_paise(amount: Decimal | int | str) -> int`
-- `paise_to_rupees(paise: int) -> Decimal`
-- `format_inr(paise: int, *, include_symbol: bool = True) -> str`
-
----
-
-## Streamlit UI Hand-Off Guide
-
-### 1. App Startup Initialization
-
-Initialize the SQLite schema and default categories once at startup (safe and idempotent on reruns; optionally cache with `@st.cache_resource` returning `True` so migration checks only run once per server process):
-
-```python
-import streamlit as st
-from database import initialize_database
-
-@st.cache_resource
-def ensure_db_ready() -> bool:
-    initialize_database()
-    return True
-
-ensure_db_ready()
-```
-
-### 2. Passing Monetary Amounts Safely
-
-`st.number_input(..., step=0.01)` returns a Python `float`. Always convert to `str` or `Decimal(str(...))` before calling backend APIs (never pass raw `float`):
-
-```python
-from decimal import Decimal
-amount_input = st.number_input("Amount (₹)", min_value=0.01, step=0.01, format="%.2f")
-amount_decimal = Decimal(f"{amount_input:.2f}")
-```
-
-### 3. Rerun Safety (`st.form` + Optional `idempotency_key`)
-
-Perform writes only inside form submission handlers (`st.form(..., clear_on_submit=True)`), never directly in the top-level script body. For extra double-submit protection without disabling legitimate repeated entries, generate a per-form `uuid4` token in `st.session_state`, pass it as `idempotency_key`, and rotate the token after a successful write:
-
-```python
-import uuid
-import streamlit as st
-from backend import SpendWiseError, add_transaction
-
-if "tx_submit_token" not in st.session_state:
-    st.session_state.tx_submit_token = str(uuid.uuid4())
-
-with st.form("add_tx_form", clear_on_submit=True):
-    title = st.text_input("Title")
-    # ... other inputs ...
-    submitted = st.form_submit_button("Add Transaction")
-
-if submitted:
-    try:
-        add_transaction(
-            title=title,
-            amount=amount_decimal,
-            transaction_type=tx_type,
-            category_id=cat_id,
-            transaction_date=tx_date,
-            notes=notes,
-            idempotency_key=st.session_state.tx_submit_token,
-        )
-        st.session_state.tx_submit_token = str(uuid.uuid4())
-        st.cache_data.clear()
-        st.success("Transaction saved.")
-    except SpendWiseError as exc:
-        st.error(str(exc))
-```
-
-### 4. Caching Policy (`@st.cache_data`)
-
-- **Safe to wrap in `@st.cache_data` (read-only queries)**:
-  `get_categories`, `get_income_categories`, `get_expense_categories`, `get_category_by_id`, `get_transactions`, `get_transaction_by_id`, `get_recent_transactions`, `get_monthly_budget`, `calculate_budget_status`, `get_dashboard_summary`, `get_monthly_summary`, `get_monthly_report`, `get_category_expense_summary`, `get_spending_trends`, `get_date_range_summary`, `get_spending_trends_dataframe`, and `get_category_expense_dataframe`.
-- **Never cache**:
-  - Database connections (`database.get_connection`, `database.database_transaction`) — connections are short-lived per-operation resources and must never be shared across Streamlit sessions or cached.
-  - Write operations (`add_*`, `update_*`, `delete_*`, `rename_*`, `reassign_*`, `set_monthly_budget`).
-- **Cache invalidation**:
-  Call `st.cache_data.clear()` (or bump an integer `st.session_state["data_version"]` passed into cached wrappers) immediately after any write succeeds.
+- Local SQLite database (`spendwise.db`) and `.env` / secrets files are excluded from Git in `.gitignore`.
+- All database access uses parameterized SQLite queries.
+- Payment card inputs enforce last-4-digits-only metadata and block full card numbers, CVVs, or PINs.
