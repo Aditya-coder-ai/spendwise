@@ -1,0 +1,29 @@
+# Local SQLite database & financial data (never commit private data)
+*.db
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+spendwise.db
+
+# Secrets & environment variables
+.env
+.env.*
+*.pem
+*.key
+.streamlit/secrets.toml
+
+# Python virtual environments & caches
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
