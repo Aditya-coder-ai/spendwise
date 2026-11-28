@@ -13,7 +13,7 @@ import streamlit as st
 import account_pages
 import budgets
 import dashboard
-import database
+import ui_database as database
 import planning
 import reports
 import styles

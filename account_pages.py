@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import streamlit as st
 
-import database
-from database import SUPPORTED_CURRENCIES, ValidationError
+import ui_database as database
+from ui_database import SUPPORTED_CURRENCIES, ValidationError
 import styles
 
 

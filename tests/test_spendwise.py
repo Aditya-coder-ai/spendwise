@@ -1,4 +1,4 @@
-"""Automated unit and Streamlit AppTest suite for SpendWise."""
+﻿"""Automated unit and Streamlit AppTest suite for SpendWise."""
 
 from __future__ import annotations
 
@@ -12,8 +12,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import database
-import styles
+import ui_database as database
 
 
 class SpendWiseTestCase(unittest.TestCase):
@@ -122,6 +121,8 @@ class SpendWiseTestCase(unittest.TestCase):
         self.assertEqual(database.get_setting("display_name"), "Siddhika")
 
     def test_indian_currency_formatting(self) -> None:
+        import styles
+
         self.assertEqual(styles.format_currency(0.0), "₹0.00")
         self.assertEqual(styles.format_currency(24093.0), "₹24,093.00")
         self.assertEqual(styles.format_currency(1234567.5), "₹12,34,567.50")

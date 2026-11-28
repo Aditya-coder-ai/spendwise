@@ -9,7 +9,7 @@ from typing import Callable
 import plotly.graph_objects as go
 import streamlit as st
 
-import database
+import ui_database as database
 import styles
 
 

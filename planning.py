@@ -8,8 +8,8 @@ from typing import Any
 import plotly.graph_objects as go
 import streamlit as st
 
-import database
-from database import (
+import ui_database as database
+from ui_database import (
     BILL_CYCLES,
     BILL_STATUSES,
     CARD_NETWORKS,

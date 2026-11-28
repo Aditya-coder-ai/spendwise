@@ -7,8 +7,8 @@ from datetime import date
 
 import streamlit as st
 
-import database
-from database import CATEGORIES, ValidationError
+import ui_database as database
+from ui_database import CATEGORIES, ValidationError
 import styles
 
 

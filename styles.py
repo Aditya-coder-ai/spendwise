@@ -1,4 +1,4 @@
-"""Design tokens, shared CSS, Indian currency formatters, and reusable UI helpers for SpendWise."""
+﻿"""Design tokens, shared CSS, Indian currency formatters, and reusable UI helpers for SpendWise."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from typing import Any
 
 import streamlit as st
 
-from database import CATEGORIES
+from ui_database import CATEGORIES
 
 # ---------------------------------------------------------------------------
 # Design Tokens

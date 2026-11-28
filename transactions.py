@@ -8,8 +8,8 @@ from typing import Any
 
 import streamlit as st
 
-import database
-from database import CATEGORIES, TRANSACTION_TYPES, ValidationError
+import ui_database as database
+from ui_database import CATEGORIES, TRANSACTION_TYPES, ValidationError
 import styles
 
 PAGE_SIZE = 12

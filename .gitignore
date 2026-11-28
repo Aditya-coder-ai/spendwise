@@ -1,9 +1,11 @@
-# Local SQLite database & financial data (never commit private data)
+# Local SQLite databases, WAL/SHM sidecars & private financial data
 *.db
-*.sqlite
-*.sqlite3
 *.db-wal
 *.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
 spendwise.db
 
 # Secrets & environment variables
@@ -20,9 +22,15 @@ env/
 __pycache__/
 *.py[cod]
 *$py.class
-.pytest_cache/
 
-# OS & editor files
+# Pytest and coverage artifacts
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# IDE and OS files
 .DS_Store
 Thumbs.db
 .vscode/

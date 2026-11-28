@@ -9,8 +9,8 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-import database
-from database import CATEGORIES
+import ui_database as database
+from ui_database import CATEGORIES
 import styles
 
 
