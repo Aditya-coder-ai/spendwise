@@ -1,28 +1,26 @@
-"""SQLite persistence and validated data access layer for SpendWise."""
+"""Integration adapter and auxiliary UI persistence layer for SpendWise.
+
+Core financial operations (categories, transactions, overall monthly budgets,
+dashboard summaries, and reports) delegate directly to Adi's ``backend`` and
+``database`` packages. Auxiliary UI features (bills, investments, savings goals,
+safe card metadata, per-category limits, and display preferences) share the
+same SQLite connection factory in ``database.connection``.
+"""
 
 from __future__ import annotations
 
 import calendar
-from contextlib import contextmanager
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 import math
-import os
 from pathlib import Path
 import re
-import sqlite3
-from typing import Any, Iterator
+from typing import Any
 
-BASE_DIR = Path(__file__).resolve().parent
-DEFAULT_DB_PATH = BASE_DIR / "spendwise.db"
-
-CATEGORIES: tuple[str, ...] = (
-    "Food & Grocery",
-    "Investment",
-    "Shopping",
-    "Travelling",
-    "Miscellaneous",
-    "Bills & Subscription",
-)
+import backend
+from backend.exceptions import SpendWiseError, ValidationError
+from database.connection import database_transaction, get_connection, get_database_path
+from database.schema import initialize_database
 
 TRANSACTION_TYPES: tuple[str, ...] = ("Income", "Expense")
 BILL_CYCLES: tuple[str, ...] = ("Weekly", "Monthly", "Quarterly", "Yearly")
@@ -40,40 +38,27 @@ CARD_NETWORKS: tuple[str, ...] = ("Visa", "Mastercard", "RuPay", "Amex", "Other"
 CARD_TYPES: tuple[str, ...] = ("Debit", "Credit")
 SUPPORTED_CURRENCIES: tuple[str, ...] = ("INR", "USD", "EUR", "GBP")
 
+# Backward-compatible category aliases mapped onto backend seeded default names
+_LEGACY_CATEGORY_MAP: dict[tuple[str, str], str] = {
+    ("Food & Grocery", "expense"): "Food",
+    ("Travelling", "expense"): "Transportation",
+    ("Bills & Subscription", "expense"): "Bills",
+    ("Miscellaneous", "expense"): "Other Expense",
+    ("Miscellaneous", "income"): "Other Income",
+    ("Investment", "expense"): "Other Expense",
+}
+
 _CARD_NUMBER_PATTERN = re.compile(r"(?:\d[\s-]?){12,}")
 _SENSITIVE_LABEL_PATTERN = re.compile(r"\b(?:cvv|cvc|pin)\b\s*[:#-]?\s*\d{3,6}", re.IGNORECASE)
 
 
-class ValidationError(ValueError):
-    """Raised when user or caller input violates SpendWise data constraints."""
-
-
 def get_db_path() -> Path:
-    """Return the active SQLite database path (overrideable via SPENDWISE_DB_PATH)."""
-    env_path = os.environ.get("SPENDWISE_DB_PATH", "").strip()
-    return Path(env_path) if env_path else DEFAULT_DB_PATH
-
-
-@contextmanager
-def get_connection() -> Iterator[sqlite3.Connection]:
-    """Yield a configured SQLite connection that commits or rolls back safely."""
-    db_path = get_db_path()
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(db_path), detect_types=sqlite3.PARSE_DECLTYPES)
-    conn.row_factory = sqlite3.Row
-    try:
-        conn.execute("PRAGMA foreign_keys = ON;")
-        yield conn
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
+    """Return the active SQLite database path resolved by the backend DB layer."""
+    return get_database_path()
 
 
 # ---------------------------------------------------------------------------
-# Validation helpers
+# Validation helpers (for auxiliary UI tables & inputs)
 # ---------------------------------------------------------------------------
 
 
@@ -103,6 +88,22 @@ def _validate_amount(value: Any, field_name: str = "Amount", allow_zero: bool = 
     elif numeric <= 0:
         raise ValidationError(f"{field_name} must be greater than zero.")
     return round(numeric, 2)
+
+
+def _to_decimal_amount(value: Any, field_name: str = "Amount") -> Decimal:
+    if isinstance(value, bool):
+        raise ValidationError(f"{field_name} must be a numeric value.")
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise ValidationError(f"{field_name} must be finite.")
+        return value
+    if isinstance(value, (int, float)):
+        if not math.isfinite(float(value)):
+            raise ValidationError(f"{field_name} must be finite.")
+        return Decimal(f"{float(value):.2f}")
+    if isinstance(value, str):
+        return Decimal(value.strip())
+    raise ValidationError(f"{field_name} must be a valid number.")
 
 
 def _validate_choice(value: Any, allowed: tuple[str, ...], field_name: str) -> str:
@@ -136,8 +137,8 @@ def _validate_id(record_id: Any, field_name: str = "ID") -> int:
 
 
 def _validate_year_month(year: Any, month: Any) -> tuple[int, int]:
-    if isinstance(year, bool) or not isinstance(year, int) or not (1900 <= year <= 2100):
-        raise ValidationError("Year must be an integer between 1900 and 2100.")
+    if isinstance(year, bool) or not isinstance(year, int) or not (1900 <= year <= 9999):
+        raise ValidationError("Year must be an integer between 1900 and 9999.")
     if isinstance(month, bool) or not isinstance(month, int) or not (1 <= month <= 12):
         raise ValidationError("Month must be an integer between 1 and 12.")
     return year, month
@@ -167,39 +168,121 @@ def _add_months(src_date: date, months: int) -> date:
     return date(new_year, new_month, day)
 
 
+def _normalize_tx_type(tx_type: str) -> str:
+    if not isinstance(tx_type, str):
+        raise ValidationError("Transaction type must be 'Income' or 'Expense'.")
+    lowered = tx_type.strip().lower()
+    if lowered not in ("income", "expense"):
+        raise ValidationError("Transaction type must be 'Income' or 'Expense'.")
+    return lowered
+
+
+def _resolve_category_id(category: int | str, tx_type_lower: str) -> int:
+    """Resolve either an integer category ID or category name into a valid backend category ID."""
+    if isinstance(category, int) and not isinstance(category, bool):
+        return category
+    if not isinstance(category, str) or not category.strip():
+        raise ValidationError("Category is required.")
+    raw_name = category.strip()
+    mapped_name = _LEGACY_CATEGORY_MAP.get((raw_name, tx_type_lower), raw_name)
+    cats = backend.get_categories(transaction_type=tx_type_lower)
+    for cat in cats:
+        if cat["name"].lower() == mapped_name.lower():
+            return int(cat["id"])
+    for cat in cats:
+        if cat["name"].lower() == raw_name.lower():
+            return int(cat["id"])
+    raise ValidationError(f"Category '{raw_name}' is not available for {tx_type_lower}.")
+
+
+def _adapt_transaction(tx: backend.Transaction) -> dict[str, Any]:
+    """Return a transaction dict preserving all backend keys plus UI convenience aliases."""
+    rupees = float(backend.paise_to_rupees(tx["amount_paise"]))
+    adapted = dict(tx)
+    adapted["amount"] = rupees
+    adapted["category"] = tx["category_name"]
+    adapted["date"] = tx["transaction_date"]
+    adapted["transaction_type"] = "Income" if tx["transaction_type"] == "income" else "Expense"
+    adapted["transaction_type_raw"] = tx["transaction_type"]
+    return adapted
+
+
 # ---------------------------------------------------------------------------
-# Schema initialization
+# Schema Initialization (Backend migrations + non-colliding auxiliary tables)
 # ---------------------------------------------------------------------------
+
+
+def _migrate_legacy_v0_tables_if_present() -> None:
+    """Upgrade any pre-integration prototype tables (user_version == 0) safely before backend migrations."""
+    legacy_rows: list[dict[str, Any]] = []
+    has_legacy_tx = False
+    has_legacy_budgets = False
+
+    with get_connection() as conn:
+        version = int(conn.execute("PRAGMA user_version;").fetchone()[0])
+        if version != 0:
+            return
+        tx_exists = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='transactions';"
+        ).fetchone()
+        if tx_exists is not None:
+            cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(transactions);").fetchall()
+            }
+            if "amount_paise" not in cols:
+                has_legacy_tx = True
+                legacy_rows = [
+                    dict(r)
+                    for r in conn.execute(
+                        "SELECT title, amount, category, transaction_type, date FROM transactions;"
+                    ).fetchall()
+                ]
+        b_exists = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='budgets';"
+        ).fetchone()
+        if b_exists is not None:
+            b_cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(budgets);").fetchall()
+            }
+            if "budget_limit_paise" not in b_cols:
+                has_legacy_budgets = True
+
+    if not has_legacy_tx and not has_legacy_budgets:
+        return
+
+    with database_transaction() as conn:
+        if has_legacy_tx:
+            conn.execute("DROP TABLE IF EXISTS transactions;")
+        if has_legacy_budgets:
+            conn.execute("DROP TABLE IF EXISTS budgets;")
+
+    initialize_database()
+    for row in legacy_rows:
+        try:
+            add_transaction(
+                row["title"],
+                row["amount"],
+                row["category"],
+                row["transaction_type"],
+                row["date"],
+            )
+        except SpendWiseError:
+            continue
 
 
 def create_tables() -> None:
-    """Create all SpendWise SQLite tables and indexes if they do not exist."""
-    category_sql = ", ".join(f"'{cat}'" for cat in CATEGORIES)
-    with get_connection() as conn:
-        conn.execute(
-            f"""
-            CREATE TABLE IF NOT EXISTS transactions (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                title TEXT NOT NULL,
-                amount REAL NOT NULL CHECK(amount > 0),
-                category TEXT NOT NULL CHECK(category IN ({category_sql})),
-                transaction_type TEXT NOT NULL CHECK(transaction_type IN ('Income', 'Expense')),
-                date TEXT NOT NULL
-            );
-            """
-        )
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions(date DESC, id DESC);"
-        )
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_transactions_cat_type ON transactions(category, transaction_type);"
-        )
+    """Initialize backend schema/migrations/default categories and UI auxiliary tables."""
+    _migrate_legacy_v0_tables_if_present()
+    initialize_database()
 
+    with database_transaction() as conn:
         conn.execute(
-            f"""
-            CREATE TABLE IF NOT EXISTS budgets (
+            """
+            CREATE TABLE IF NOT EXISTS category_budgets (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                category TEXT NOT NULL UNIQUE CHECK(category IN ({category_sql})),
+                category TEXT NOT NULL UNIQUE,
                 monthly_limit REAL NOT NULL CHECK(monthly_limit > 0),
                 updated_at TEXT NOT NULL
             );
@@ -267,169 +350,151 @@ def create_tables() -> None:
             );
             """
         )
-
-        conn.execute(
-            "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?);",
-            ("display_name", ""),
-        )
-        conn.execute(
-            "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?);",
-            ("currency", "INR"),
-        )
-        conn.execute(
-            "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?);",
-            ("demo_loaded", "0"),
-        )
+        conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('display_name', '');")
+        conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('currency', 'INR');")
+        conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('demo_loaded', '0');")
 
 
 # ---------------------------------------------------------------------------
-# Required Transaction Data Contract
+# Backend-Delegated Transactions, Categories, Summaries & Monthly Budgets
 # ---------------------------------------------------------------------------
 
 
 def add_transaction(
     title: str,
-    amount: float,
-    category: str,
+    amount: Any,
+    category: int | str,
     transaction_type: str,
     date: str | date | datetime,
+    notes: str | None = None,
+    idempotency_key: str | None = None,
 ) -> int:
-    """Validate and insert a transaction record, returning its new integer ID."""
-    clean_title = _validate_text(title, "Title")
-    clean_amount = _validate_amount(amount, "Amount")
-    clean_category = _validate_choice(category, CATEGORIES, "Category")
-    clean_type = _validate_choice(transaction_type, TRANSACTION_TYPES, "Transaction type")
-    clean_date = _validate_iso_date(date, "Date")
-
-    with get_connection() as conn:
-        cursor = conn.execute(
-            """
-            INSERT INTO transactions (title, amount, category, transaction_type, date)
-            VALUES (?, ?, ?, ?, ?);
-            """,
-            (clean_title, clean_amount, clean_category, clean_type, clean_date),
-        )
-        return int(cursor.lastrowid)
+    """Create a transaction via ``backend.add_transaction`` and return its ID."""
+    tx_type_lower = _normalize_tx_type(transaction_type)
+    dec_amount = _to_decimal_amount(amount, "Amount")
+    cat_id = _resolve_category_id(category, tx_type_lower)
+    norm_date = _validate_iso_date(date, "Date")
+    created = backend.add_transaction(
+        title=title,
+        amount=dec_amount,
+        transaction_type=tx_type_lower,
+        category_id=cat_id,
+        transaction_date=norm_date,
+        notes=notes,
+        idempotency_key=idempotency_key,
+    )
+    return int(created["id"])
 
 
 def get_transactions(
     search: str | None = None,
-    category: str | None = None,
+    category: int | str | None = None,
     transaction_type: str | None = None,
     start_date: str | date | datetime | None = None,
     end_date: str | date | datetime | None = None,
     limit: int | None = None,
+    offset: int = 0,
 ) -> list[dict[str, Any]]:
-    """Return transactions newest first, with optional parameterized filtering."""
-    clauses: list[str] = []
-    params: list[Any] = []
-
-    if search is not None and str(search).strip():
-        term = f"%{str(search).strip()}%"
-        clauses.append("(title LIKE ? OR category LIKE ?)")
-        params.extend([term, term])
-
-    if category is not None and category != "All":
-        clean_cat = _validate_choice(category, CATEGORIES, "Category")
-        clauses.append("category = ?")
-        params.append(clean_cat)
-
+    """Query transactions via ``backend.get_transactions`` newest first."""
+    tx_type_lower: str | None = None
     if transaction_type is not None and transaction_type != "All":
-        clean_type = _validate_choice(transaction_type, TRANSACTION_TYPES, "Transaction type")
-        clauses.append("transaction_type = ?")
-        params.append(clean_type)
+        tx_type_lower = _normalize_tx_type(transaction_type)
 
-    if start_date is not None:
-        clean_start = _validate_iso_date(start_date, "Start date")
-        clauses.append("date >= ?")
-        params.append(clean_start)
+    cat_id: int | None = None
+    if category is not None and category != "All":
+        if isinstance(category, int) and not isinstance(category, bool):
+            cat_id = category
+        elif isinstance(category, str) and category.strip():
+            # Match category name (with optional type narrowing)
+            candidates = backend.get_categories(transaction_type=tx_type_lower)
+            raw = category.strip()
+            mapped = _LEGACY_CATEGORY_MAP.get((raw, tx_type_lower or "expense"), raw)
+            matched = [c for c in candidates if c["name"].lower() in (raw.lower(), mapped.lower())]
+            if not matched:
+                return []
+            if len(matched) == 1:
+                cat_id = int(matched[0]["id"])
+            else:
+                # Multiple types share same category name (e.g. Investment): filter after fetch
+                cat_id = None
 
-    if end_date is not None:
-        clean_end = _validate_iso_date(end_date, "End date")
-        clauses.append("date <= ?")
-        params.append(clean_end)
+    clean_search = search.strip() if isinstance(search, str) and search.strip() else None
+    clean_start = _validate_iso_date(start_date, "Start date") if start_date is not None else None
+    clean_end = _validate_iso_date(end_date, "End date") if end_date is not None else None
 
-    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-    limit_sql = ""
-    if limit is not None:
-        clean_limit = _validate_id(limit, "Limit")
-        limit_sql = " LIMIT ?"
-        params.append(clean_limit)
-
-    query = (
-        "SELECT id, title, amount, category, transaction_type, date "
-        f"FROM transactions {where_sql} "
-        "ORDER BY date DESC, id DESC"
-        f"{limit_sql};"
+    rows = backend.get_transactions(
+        search=clean_search,
+        category_id=cat_id,
+        transaction_type=tx_type_lower,
+        start_date=clean_start,
+        end_date=clean_end,
+        limit=limit if (category is None or category == "All" or cat_id is not None) else None,
+        offset=offset,
     )
-    with get_connection() as conn:
-        rows = conn.execute(query, params).fetchall()
-    return [dict(row) for row in rows]
+    adapted = [_adapt_transaction(r) for r in rows]
+    if category is not None and category != "All" and cat_id is None and isinstance(category, str):
+        raw_lower = category.strip().lower()
+        adapted = [t for t in adapted if t["category_name"].lower() == raw_lower]
+        if limit is not None:
+            adapted = adapted[:limit]
+    return adapted
 
 
 def update_transaction(
     transaction_id: int,
-    title: str,
-    amount: float,
-    category: str,
-    transaction_type: str,
-    date: str | date | datetime,
+    title: str | None = None,
+    amount: Any = None,
+    category: int | str | None = None,
+    transaction_type: str | None = None,
+    date: str | date | datetime | None = None,
+    notes: str | None = None,
 ) -> bool:
-    """Validate and update an existing transaction record."""
+    """Update an existing transaction via ``backend.update_transaction``."""
     clean_id = _validate_id(transaction_id, "Transaction ID")
-    clean_title = _validate_text(title, "Title")
-    clean_amount = _validate_amount(amount, "Amount")
-    clean_category = _validate_choice(category, CATEGORIES, "Category")
-    clean_type = _validate_choice(transaction_type, TRANSACTION_TYPES, "Transaction type")
-    clean_date = _validate_iso_date(date, "Date")
+    fields: dict[str, Any] = {}
 
-    with get_connection() as conn:
-        cursor = conn.execute(
-            """
-            UPDATE transactions
-            SET title = ?, amount = ?, category = ?, transaction_type = ?, date = ?
-            WHERE id = ?;
-            """,
-            (clean_title, clean_amount, clean_category, clean_type, clean_date, clean_id),
-        )
-        if cursor.rowcount == 0:
-            raise ValidationError(f"Transaction #{clean_id} was not found.")
+    if title is not None:
+        fields["title"] = title
+    if amount is not None:
+        fields["amount"] = _to_decimal_amount(amount, "Amount")
+    if transaction_type is not None:
+        tx_type_lower = _normalize_tx_type(transaction_type)
+        fields["transaction_type"] = tx_type_lower
+    else:
+        existing = backend.get_transaction_by_id(clean_id)
+        tx_type_lower = existing["transaction_type"]
+    if category is not None:
+        fields["category_id"] = _resolve_category_id(category, tx_type_lower)
+    if date is not None:
+        fields["transaction_date"] = _validate_iso_date(date, "Date")
+    if notes is not None:
+        fields["notes"] = notes
+
+    backend.update_transaction(clean_id, **fields)
     return True
 
 
 def delete_transaction(transaction_id: int) -> bool:
-    """Delete a transaction by ID, returning True if deleted."""
+    """Delete a transaction by ID via ``backend.delete_transaction``."""
     clean_id = _validate_id(transaction_id, "Transaction ID")
-    with get_connection() as conn:
-        cursor = conn.execute("DELETE FROM transactions WHERE id = ?;", (clean_id,))
-        if cursor.rowcount == 0:
-            raise ValidationError(f"Transaction #{clean_id} was not found.")
+    backend.delete_transaction(clean_id)
     return True
 
 
 def get_monthly_summary(year: int, month: int) -> dict[str, Any]:
-    """Return income, expense, net savings, and MoM deltas for a given (year, month)."""
+    """Return monthly income, expense, net savings, and MoM deltas via backend services."""
     clean_year, clean_month = _validate_year_month(year, month)
-    cur_start, cur_end = _month_bounds(clean_year, clean_month)
+    cur_ym = f"{clean_year:04d}-{clean_month:02d}"
     prev_year, prev_month = _shift_month(clean_year, clean_month, -1)
-    prev_start, prev_end = _month_bounds(prev_year, prev_month)
+    prev_ym = f"{prev_year:04d}-{prev_month:02d}"
 
-    sql = """
-        SELECT
-            COALESCE(SUM(CASE WHEN transaction_type = 'Income' THEN amount ELSE 0 END), 0.0) AS total_income,
-            COALESCE(SUM(CASE WHEN transaction_type = 'Expense' THEN amount ELSE 0 END), 0.0) AS total_expense,
-            COUNT(*) AS tx_count
-        FROM transactions
-        WHERE date >= ? AND date <= ?;
-    """
-    with get_connection() as conn:
-        cur_row = conn.execute(sql, (cur_start, cur_end)).fetchone()
-        prev_row = conn.execute(sql, (prev_start, prev_end)).fetchone()
+    cur = backend.get_monthly_summary(cur_ym)
+    prev = backend.get_monthly_summary(prev_ym)
 
-    cur_income = round(float(cur_row["total_income"]), 2)
-    cur_expense = round(float(cur_row["total_expense"]), 2)
-    prev_income = round(float(prev_row["total_income"]), 2)
-    prev_expense = round(float(prev_row["total_expense"]), 2)
+    cur_income = float(backend.paise_to_rupees(cur["income_paise"]))
+    cur_expense = float(backend.paise_to_rupees(cur["expense_paise"]))
+    prev_income = float(backend.paise_to_rupees(prev["income_paise"]))
+    prev_expense = float(backend.paise_to_rupees(prev["expense_paise"]))
 
     expense_change_pct = (
         round(((cur_expense - prev_expense) / prev_expense) * 100.0, 1)
@@ -445,10 +510,14 @@ def get_monthly_summary(year: int, month: int) -> dict[str, Any]:
     return {
         "year": clean_year,
         "month": clean_month,
+        "month_str": cur_ym,
         "total_income": cur_income,
         "total_expense": cur_expense,
         "net_savings": round(cur_income - cur_expense, 2),
-        "transaction_count": int(cur_row["tx_count"]),
+        "income_paise": cur["income_paise"],
+        "expense_paise": cur["expense_paise"],
+        "net_paise": cur["net_paise"],
+        "transaction_count": int(cur["transaction_count"]),
         "prev_income": prev_income,
         "prev_expense": prev_expense,
         "prev_net_savings": round(prev_income - prev_expense, 2),
@@ -462,78 +531,52 @@ def get_category_totals(
     end_date: str | date | datetime | None,
     transaction_type: str = "Expense",
 ) -> list[dict[str, Any]]:
-    """Return category totals sorted highest first for the requested date window."""
-    clean_type = _validate_choice(transaction_type, TRANSACTION_TYPES, "Transaction type")
-    clauses = ["transaction_type = ?"]
-    params: list[Any] = [clean_type]
+    """Return category totals sorted highest first using backend report services."""
+    tx_type_lower = _normalize_tx_type(transaction_type)
+    norm_start = _validate_iso_date(start_date, "Start date") if start_date is not None else "1900-01-01"
+    norm_end = _validate_iso_date(end_date, "End date") if end_date is not None else "9999-12-31"
 
-    clean_start = None
-    clean_end = None
-    if start_date is not None:
-        clean_start = _validate_iso_date(start_date, "Start date")
-        clauses.append("date >= ?")
-        params.append(clean_start)
-    if end_date is not None:
-        clean_end = _validate_iso_date(end_date, "End date")
-        clauses.append("date <= ?")
-        params.append(clean_end)
-    if clean_start and clean_end and clean_start > clean_end:
-        raise ValidationError("Start date cannot be after end date.")
+    if tx_type_lower == "expense":
+        summary = backend.get_category_expense_summary(norm_start, norm_end)
+        items = summary["categories"]
+    else:
+        dr = backend.get_date_range_summary(norm_start, norm_end)
+        items = dr["income_breakdown"]
 
-    query = f"""
-        SELECT category, ROUND(COALESCE(SUM(amount), 0.0), 2) AS total, COUNT(*) AS count
-        FROM transactions
-        WHERE {' AND '.join(clauses)}
-        GROUP BY category
-        ORDER BY total DESC, category ASC;
-    """
-    with get_connection() as conn:
-        rows = conn.execute(query, params).fetchall()
     return [
-        {"category": row["category"], "total": float(row["total"]), "count": int(row["count"])}
-        for row in rows
+        {
+            "category_id": item["category_id"],
+            "category": item["category_name"],
+            "total": float(backend.paise_to_rupees(item["amount_paise"])),
+            "amount_paise": item["amount_paise"],
+            "percentage": float(item["percentage"]),
+            "count": item["transaction_count"],
+        }
+        for item in items
     ]
 
 
-# ---------------------------------------------------------------------------
-# Aggregate Dashboard & Analytics Queries
-# ---------------------------------------------------------------------------
-
-
 def get_account_summary(as_of_year: int | None = None, as_of_month: int | None = None) -> dict[str, Any]:
-    """Compute overall balance from real transactions and MoM net change."""
+    """Compute overall balance and MoM balance delta via ``backend.get_dashboard_summary``."""
     today = date.today()
     ref_year, ref_month = _validate_year_month(
         as_of_year if as_of_year is not None else today.year,
         as_of_month if as_of_month is not None else today.month,
     )
+    cur_ym = f"{ref_year:04d}-{ref_month:02d}"
     _, cur_end = _month_bounds(ref_year, ref_month)
     prev_year, prev_month = _shift_month(ref_year, ref_month, -1)
     _, prev_end = _month_bounds(prev_year, prev_month)
 
-    sql_all = """
-        SELECT
-            COALESCE(SUM(CASE WHEN transaction_type = 'Income' THEN amount ELSE 0 END), 0.0) AS total_income,
-            COALESCE(SUM(CASE WHEN transaction_type = 'Expense' THEN amount ELSE 0 END), 0.0) AS total_expense,
-            COUNT(*) AS tx_count
-        FROM transactions;
-    """
-    sql_until = """
-        SELECT
-            COALESCE(SUM(CASE WHEN transaction_type = 'Income' THEN amount ELSE -amount END), 0.0) AS bal
-        FROM transactions
-        WHERE date <= ?;
-    """
-    with get_connection() as conn:
-        all_row = conn.execute(sql_all).fetchone()
-        cur_until_row = conn.execute(sql_until, (cur_end,)).fetchone()
-        prev_until_row = conn.execute(sql_until, (prev_end,)).fetchone()
+    dash = backend.get_dashboard_summary(month=cur_ym, recent_limit=1)
+    cur_until = backend.get_date_range_summary("1900-01-01", cur_end)
+    prev_until = backend.get_date_range_summary("1900-01-01", prev_end)
 
-    total_income = round(float(all_row["total_income"]), 2)
-    total_expense = round(float(all_row["total_expense"]), 2)
-    balance = round(total_income - total_expense, 2)
-    cur_until_bal = round(float(cur_until_row["bal"]), 2)
-    prev_until_bal = round(float(prev_until_row["bal"]), 2)
+    total_income = float(backend.paise_to_rupees(dash["total_income_paise"]))
+    total_expense = float(backend.paise_to_rupees(dash["total_expense_paise"]))
+    balance = float(backend.paise_to_rupees(dash["available_balance_paise"]))
+    cur_until_bal = float(backend.paise_to_rupees(cur_until["net_paise"]))
+    prev_until_bal = float(backend.paise_to_rupees(prev_until["net_paise"]))
 
     balance_delta_pct = (
         round(((cur_until_bal - prev_until_bal) / abs(prev_until_bal)) * 100.0, 1)
@@ -541,14 +584,18 @@ def get_account_summary(as_of_year: int | None = None, as_of_month: int | None =
         else None
     )
 
+    all_range = backend.get_date_range_summary("1900-01-01", "9999-12-31")
+
     return {
         "total_income": total_income,
         "total_expense": total_expense,
         "balance": balance,
+        "balance_paise": dash["available_balance_paise"],
         "prev_balance": prev_until_bal,
         "balance_delta": round(cur_until_bal - prev_until_bal, 2),
         "balance_delta_pct": balance_delta_pct,
-        "transaction_count": int(all_row["tx_count"]),
+        "transaction_count": int(all_range["transaction_count"]),
+        "budget_status": dash["budget_status"],
     }
 
 
@@ -557,54 +604,40 @@ def get_monthly_series(
     end_year: int | None = None,
     end_month: int | None = None,
 ) -> list[dict[str, Any]]:
-    """Return chronological income/expense/net series for the last N months."""
+    """Return chronological monthly income/expense/net series via ``backend.get_spending_trends``."""
     clean_months = _validate_id(months, "Months")
     today = date.today()
     ref_year, ref_month = _validate_year_month(
         end_year if end_year is not None else today.year,
         end_month if end_month is not None else today.month,
     )
+    end_ym = f"{ref_year:04d}-{ref_month:02d}"
+    points = backend.get_spending_trends(months=clean_months, end_month=end_ym)
 
-    month_keys = [_shift_month(ref_year, ref_month, -offset) for offset in range(clean_months - 1, -1, -1)]
-    start_iso, _ = _month_bounds(*month_keys[0])
-    _, end_iso = _month_bounds(*month_keys[-1])
-
-    with get_connection() as conn:
-        rows = conn.execute(
-            """
-            SELECT
-                substr(date, 1, 7) AS ym,
-                COALESCE(SUM(CASE WHEN transaction_type = 'Income' THEN amount ELSE 0 END), 0.0) AS income,
-                COALESCE(SUM(CASE WHEN transaction_type = 'Expense' THEN amount ELSE 0 END), 0.0) AS expense
-            FROM transactions
-            WHERE date >= ? AND date <= ?
-            GROUP BY ym;
-            """,
-            (start_iso, end_iso),
-        ).fetchall()
-
-    lookup = {row["ym"]: (round(float(row["income"]), 2), round(float(row["expense"]), 2)) for row in rows}
     series: list[dict[str, Any]] = []
-    for y, m in month_keys:
-        ym = f"{y:04d}-{m:02d}"
-        income, expense = lookup.get(ym, (0.0, 0.0))
+    for pt in points:
+        y_str, m_str = pt["month"].split("-")
+        y, m = int(y_str), int(m_str)
         series.append(
             {
                 "year": y,
                 "month": m,
-                "ym": ym,
+                "ym": pt["month"],
                 "label": f"{calendar.month_abbr[m]} {y}",
                 "short_label": calendar.month_abbr[m],
-                "income": income,
-                "expense": expense,
-                "net": round(income - expense, 2),
+                "income": float(backend.paise_to_rupees(pt["income_paise"])),
+                "expense": float(backend.paise_to_rupees(pt["expense_paise"])),
+                "net": float(backend.paise_to_rupees(pt["net_paise"])),
+                "income_paise": pt["income_paise"],
+                "expense_paise": pt["expense_paise"],
+                "net_paise": pt["net_paise"],
             }
         )
     return series
 
 
 def get_year_monthly_series(year: int) -> list[dict[str, Any]]:
-    """Return Jan-Dec monthly income/expense/net series for a single calendar year."""
+    """Return Jan-Dec monthly series for a single year via ``backend.get_spending_trends``."""
     clean_year, _ = _validate_year_month(year, 1)
     return get_monthly_series(months=12, end_year=clean_year, end_month=12)
 
@@ -613,32 +646,29 @@ def get_available_months() -> list[tuple[int, int]]:
     """Return distinct (year, month) tuples present in transactions plus current month."""
     today = date.today()
     months_set: set[tuple[int, int]] = {(today.year, today.month)}
-    with get_connection() as conn:
-        rows = conn.execute("SELECT DISTINCT substr(date, 1, 7) AS ym FROM transactions;").fetchall()
-    for row in rows:
-        ym = row["ym"]
-        if ym and len(ym) == 7 and ym[4] == "-":
-            y_str, m_str = ym.split("-")
-            if y_str.isdigit() and m_str.isdigit():
-                months_set.add((int(y_str), int(m_str)))
+    for tx in backend.get_transactions():
+        ym = tx["transaction_date"][:7]
+        y_str, m_str = ym.split("-")
+        if y_str.isdigit() and m_str.isdigit():
+            months_set.add((int(y_str), int(m_str)))
     return sorted(months_set, reverse=True)
 
 
 # ---------------------------------------------------------------------------
-# Budgets
+# Per-Category Budgets (Auxiliary UI extension backed by backend expense totals)
 # ---------------------------------------------------------------------------
 
 
 def upsert_budget(category: str, monthly_limit: float) -> int:
     """Create or update a category's monthly budget limit."""
-    clean_category = _validate_choice(category, CATEGORIES, "Category")
+    clean_category = _validate_text(category, "Category", max_length=60)
     clean_limit = _validate_amount(monthly_limit, "Monthly limit")
     now_iso = datetime.now().isoformat(timespec="seconds")
 
-    with get_connection() as conn:
+    with database_transaction() as conn:
         conn.execute(
             """
-            INSERT INTO budgets (category, monthly_limit, updated_at)
+            INSERT INTO category_budgets (category, monthly_limit, updated_at)
             VALUES (?, ?, ?)
             ON CONFLICT(category) DO UPDATE SET
                 monthly_limit = excluded.monthly_limit,
@@ -646,35 +676,41 @@ def upsert_budget(category: str, monthly_limit: float) -> int:
             """,
             (clean_category, clean_limit, now_iso),
         )
-        row = conn.execute("SELECT id FROM budgets WHERE category = ?;", (clean_category,)).fetchone()
+        row = conn.execute(
+            "SELECT id FROM category_budgets WHERE category = ?;",
+            (clean_category,),
+        ).fetchone()
         return int(row["id"])
 
 
 def get_budgets() -> list[dict[str, Any]]:
-    """Return all configured category budgets ordered by category."""
+    """Return all configured per-category budgets ordered by category."""
     with get_connection() as conn:
         rows = conn.execute(
-            "SELECT id, category, monthly_limit, updated_at FROM budgets ORDER BY category ASC;"
+            "SELECT id, category, monthly_limit, updated_at FROM category_budgets ORDER BY category ASC;"
         ).fetchall()
     return [dict(row) for row in rows]
 
 
 def delete_budget(budget_id: int) -> bool:
-    """Delete a budget entry by ID."""
+    """Delete a category budget entry by ID."""
     clean_id = _validate_id(budget_id, "Budget ID")
-    with get_connection() as conn:
-        cursor = conn.execute("DELETE FROM budgets WHERE id = ?;", (clean_id,))
+    with database_transaction() as conn:
+        cursor = conn.execute("DELETE FROM category_budgets WHERE id = ?;", (clean_id,))
         if cursor.rowcount == 0:
             raise ValidationError(f"Budget #{clean_id} was not found.")
     return True
 
 
 def get_budget_progress(year: int, month: int) -> list[dict[str, Any]]:
-    """Combine configured category budgets with actual expense totals for (year, month)."""
+    """Combine configured category budgets with real expense totals from backend reports."""
     clean_year, clean_month = _validate_year_month(year, month)
     start_iso, end_iso = _month_bounds(clean_year, clean_month)
     budgets = get_budgets()
-    cat_totals = {item["category"]: item["total"] for item in get_category_totals(start_iso, end_iso, "Expense")}
+    cat_totals = {
+        item["category"]: item["total"]
+        for item in get_category_totals(start_iso, end_iso, "Expense")
+    }
 
     progress: list[dict[str, Any]] = []
     for b in budgets:
@@ -704,7 +740,7 @@ def get_budget_progress(year: int, month: int) -> list[dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
-# Bills & Subscriptions
+# Bills & Subscriptions (Auxiliary UI table; payment logs via backend)
 # ---------------------------------------------------------------------------
 
 
@@ -722,7 +758,7 @@ def add_bill(
     clean_due = _validate_iso_date(next_due_date, "Next due date")
     clean_status = _validate_choice(status, BILL_STATUSES, "Status")
 
-    with get_connection() as conn:
+    with database_transaction() as conn:
         cursor = conn.execute(
             """
             INSERT INTO bills (name, amount, billing_cycle, next_due_date, status)
@@ -734,7 +770,7 @@ def add_bill(
 
 
 def get_bills() -> list[dict[str, Any]]:
-    """Return bills ordered by due date ascending."""
+    """Return bills ordered by urgency and due date."""
     with get_connection() as conn:
         rows = conn.execute(
             """
@@ -765,7 +801,7 @@ def update_bill(
     clean_due = _validate_iso_date(next_due_date, "Next due date")
     clean_status = _validate_choice(status, BILL_STATUSES, "Status")
 
-    with get_connection() as conn:
+    with database_transaction() as conn:
         cursor = conn.execute(
             """
             UPDATE bills
@@ -780,9 +816,9 @@ def update_bill(
 
 
 def mark_bill_paid(bill_id: int, record_transaction: bool = True, advance_cycle: bool = True) -> bool:
-    """Mark a bill paid, optionally log an expense transaction and advance next_due_date."""
+    """Mark a bill paid, advancing next_due_date and optionally logging via backend.add_transaction."""
     clean_id = _validate_id(bill_id, "Bill ID")
-    with get_connection() as conn:
+    with database_transaction() as conn:
         row = conn.execute(
             "SELECT id, name, amount, billing_cycle, next_due_date, status FROM bills WHERE id = ?;",
             (clean_id,),
@@ -790,8 +826,11 @@ def mark_bill_paid(bill_id: int, record_transaction: bool = True, advance_cycle:
         if row is None:
             raise ValidationError(f"Bill #{clean_id} was not found.")
 
+        bill_name = str(row["name"])
+        bill_amount = float(row["amount"])
         due_date = date.fromisoformat(row["next_due_date"])
         cycle = row["billing_cycle"]
+
         if advance_cycle:
             if cycle == "Weekly":
                 new_due = due_date + timedelta(days=7)
@@ -811,21 +850,22 @@ def mark_bill_paid(bill_id: int, record_transaction: bool = True, advance_cycle:
             (new_due.isoformat(), new_status, clean_id),
         )
 
-        if record_transaction:
-            conn.execute(
-                """
-                INSERT INTO transactions (title, amount, category, transaction_type, date)
-                VALUES (?, ?, ?, 'Expense', ?);
-                """,
-                (row["name"], round(float(row["amount"]), 2), "Bills & Subscription", date.today().isoformat()),
-            )
+    if record_transaction:
+        add_transaction(
+            bill_name,
+            bill_amount,
+            "Bills",
+            "Expense",
+            date.today(),
+            notes=f"Recurring {cycle.lower()} bill payment",
+        )
     return True
 
 
 def delete_bill(bill_id: int) -> bool:
     """Delete a bill record."""
     clean_id = _validate_id(bill_id, "Bill ID")
-    with get_connection() as conn:
+    with database_transaction() as conn:
         cursor = conn.execute("DELETE FROM bills WHERE id = ?;", (clean_id,))
         if cursor.rowcount == 0:
             raise ValidationError(f"Bill #{clean_id} was not found.")
@@ -833,7 +873,7 @@ def delete_bill(bill_id: int) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Investments
+# Investments (Auxiliary UI ledger; optional transaction logs via backend)
 # ---------------------------------------------------------------------------
 
 
@@ -845,14 +885,14 @@ def add_investment(
     notes: str = "",
     record_expense: bool = False,
 ) -> int:
-    """Record a manual investment holding, optionally logging an Investment expense."""
+    """Record a manual investment holding, optionally logging an expense via backend."""
     clean_name = _validate_text(name, "Investment name")
     clean_amount = _validate_amount(amount, "Amount")
     clean_type = _validate_choice(investment_type, INVESTMENT_TYPES, "Investment type")
     clean_date = _validate_iso_date(date, "Date")
     clean_notes = _validate_text(notes or "", "Notes", max_length=240, allow_empty=True)
 
-    with get_connection() as conn:
+    with database_transaction() as conn:
         cursor = conn.execute(
             """
             INSERT INTO investments (name, amount, investment_type, date, notes)
@@ -861,15 +901,17 @@ def add_investment(
             (clean_name, clean_amount, clean_type, clean_date, clean_notes),
         )
         inv_id = int(cursor.lastrowid)
-        if record_expense:
-            conn.execute(
-                """
-                INSERT INTO transactions (title, amount, category, transaction_type, date)
-                VALUES (?, ?, 'Investment', 'Expense', ?);
-                """,
-                (clean_name, clean_amount, clean_date),
-            )
-        return inv_id
+
+    if record_expense:
+        add_transaction(
+            clean_name,
+            clean_amount,
+            "Other Expense",
+            "Expense",
+            clean_date,
+            notes=f"Investment allocation ({clean_type})",
+        )
+    return inv_id
 
 
 def get_investments() -> list[dict[str, Any]]:
@@ -901,7 +943,7 @@ def update_investment(
     clean_date = _validate_iso_date(date, "Date")
     clean_notes = _validate_text(notes or "", "Notes", max_length=240, allow_empty=True)
 
-    with get_connection() as conn:
+    with database_transaction() as conn:
         cursor = conn.execute(
             """
             UPDATE investments
@@ -918,7 +960,7 @@ def update_investment(
 def delete_investment(investment_id: int) -> bool:
     """Delete an investment entry."""
     clean_id = _validate_id(investment_id, "Investment ID")
-    with get_connection() as conn:
+    with database_transaction() as conn:
         cursor = conn.execute("DELETE FROM investments WHERE id = ?;", (clean_id,))
         if cursor.rowcount == 0:
             raise ValidationError(f"Investment #{clean_id} was not found.")
@@ -1005,7 +1047,7 @@ def add_goal(
     clean_current = _validate_amount(current_amount, "Current saved amount", allow_zero=True)
     clean_date = _validate_iso_date(target_date, "Target date")
 
-    with get_connection() as conn:
+    with database_transaction() as conn:
         existing_count = conn.execute("SELECT COUNT(*) AS cnt FROM goals;").fetchone()["cnt"]
         make_primary = 1 if (is_primary or existing_count == 0) else 0
         if make_primary:
@@ -1047,7 +1089,7 @@ def update_goal(
     clean_current = _validate_amount(current_amount, "Current saved amount", allow_zero=True)
     clean_date = _validate_iso_date(target_date, "Target date")
 
-    with get_connection() as conn:
+    with database_transaction() as conn:
         cursor = conn.execute(
             """
             UPDATE goals
@@ -1065,7 +1107,7 @@ def contribute_to_goal(goal_id: int, delta_amount: float) -> bool:
     """Add a contribution to a savings goal's current amount."""
     clean_id = _validate_id(goal_id, "Goal ID")
     clean_delta = _validate_amount(delta_amount, "Contribution amount")
-    with get_connection() as conn:
+    with database_transaction() as conn:
         cursor = conn.execute(
             "UPDATE goals SET current_amount = ROUND(current_amount + ?, 2) WHERE id = ?;",
             (clean_delta, clean_id),
@@ -1078,7 +1120,7 @@ def contribute_to_goal(goal_id: int, delta_amount: float) -> bool:
 def set_primary_goal(goal_id: int) -> bool:
     """Mark one goal as primary for the Dashboard summary card."""
     clean_id = _validate_id(goal_id, "Goal ID")
-    with get_connection() as conn:
+    with database_transaction() as conn:
         row = conn.execute("SELECT id FROM goals WHERE id = ?;", (clean_id,)).fetchone()
         if row is None:
             raise ValidationError(f"Goal #{clean_id} was not found.")
@@ -1090,7 +1132,7 @@ def set_primary_goal(goal_id: int) -> bool:
 def delete_goal(goal_id: int) -> bool:
     """Delete a savings goal and promote the next goal if primary was removed."""
     clean_id = _validate_id(goal_id, "Goal ID")
-    with get_connection() as conn:
+    with database_transaction() as conn:
         row = conn.execute("SELECT is_primary FROM goals WHERE id = ?;", (clean_id,)).fetchone()
         if row is None:
             raise ValidationError(f"Goal #{clean_id} was not found.")
@@ -1131,7 +1173,7 @@ def add_card(
     clean_last4 = last4.strip()
     clean_limit = _validate_amount(monthly_limit, "Monthly limit", allow_zero=True)
 
-    with get_connection() as conn:
+    with database_transaction() as conn:
         cursor = conn.execute(
             """
             INSERT INTO cards (nickname, issuer, network, card_type, last4, monthly_limit)
@@ -1174,7 +1216,7 @@ def update_card(
     clean_last4 = last4.strip()
     clean_limit = _validate_amount(monthly_limit, "Monthly limit", allow_zero=True)
 
-    with get_connection() as conn:
+    with database_transaction() as conn:
         cursor = conn.execute(
             """
             UPDATE cards
@@ -1191,7 +1233,7 @@ def update_card(
 def delete_card(card_id: int) -> bool:
     """Delete a card entry."""
     clean_id = _validate_id(card_id, "Card ID")
-    with get_connection() as conn:
+    with database_transaction() as conn:
         cursor = conn.execute("DELETE FROM cards WHERE id = ?;", (clean_id,))
         if cursor.rowcount == 0:
             raise ValidationError(f"Card #{clean_id} was not found.")
@@ -1220,7 +1262,7 @@ def set_setting(key: str, value: str) -> None:
     else:
         clean_val = _validate_text(str(value), clean_key, max_length=120, allow_empty=True)
 
-    with get_connection() as conn:
+    with database_transaction() as conn:
         conn.execute(
             """
             INSERT INTO settings (key, value) VALUES (?, ?)
@@ -1241,9 +1283,9 @@ def get_all_settings() -> dict[str, str]:
 
 
 def has_any_data() -> bool:
-    """Return True if any user records exist across primary tables."""
+    """Return True if any user records exist across transactions, budgets, or auxiliary tables."""
     with get_connection() as conn:
-        for table in ("transactions", "budgets", "bills", "investments", "goals", "cards"):
+        for table in ("transactions", "budgets", "category_budgets", "bills", "investments", "goals", "cards"):
             cnt = conn.execute(f"SELECT COUNT(*) AS cnt FROM {table};").fetchone()["cnt"]
             if cnt > 0:
                 return True
@@ -1251,15 +1293,16 @@ def has_any_data() -> bool:
 
 
 def clear_all_data() -> None:
-    """Clear all financial records while preserving user display preferences."""
-    with get_connection() as conn:
-        for table in ("transactions", "budgets", "bills", "investments", "goals", "cards"):
+    """Clear all user financial records while keeping default categories and preferences."""
+    with database_transaction() as conn:
+        for table in ("transactions", "budgets", "category_budgets", "bills", "investments", "goals", "cards"):
             conn.execute(f"DELETE FROM {table};")
+        conn.execute("DELETE FROM categories WHERE is_default = 0;")
         conn.execute("UPDATE settings SET value = '0' WHERE key = 'demo_loaded';")
 
 
 def load_demo_data() -> None:
-    """Populate realistic sample Indian personal finance records relative to today."""
+    """Populate realistic sample Indian personal finance records via backend services."""
     today = date.today()
 
     def month_day(months_back: int, day_num: int) -> str:
@@ -1272,83 +1315,82 @@ def load_demo_data() -> None:
     clear_all_data()
 
     demo_transactions = [
-        # Current month (months_back = 0)
-        ("Monthly Salary Credit", 92000.00, "Miscellaneous", "Income", month_day(0, 1)),
-        ("Freelance UI Consultation", 18500.00, "Miscellaneous", "Income", month_day(0, 12)),
-        ("Apartment Rent & Maintenance", 18500.00, "Bills & Subscription", "Expense", month_day(0, 2)),
-        ("Nifty 50 Index SIP", 12000.00, "Investment", "Expense", month_day(0, 5)),
-        ("BigBasket Weekly Groceries", 4680.00, "Food & Grocery", "Expense", month_day(0, 7)),
-        ("Electricity & Fiber Broadband", 2740.00, "Bills & Subscription", "Expense", month_day(0, 9)),
-        ("Metro & Cab Commute", 2150.00, "Travelling", "Expense", month_day(0, 14)),
-        ("Winter Apparel & Sneakers", 5890.00, "Shopping", "Expense", month_day(0, 16)),
-        ("Fresh Market & Cafe", 2433.00, "Food & Grocery", "Expense", month_day(0, 20)),
-        ("Cloud & Streaming Subscriptions", 1299.00, "Bills & Subscription", "Expense", month_day(0, 22)),
-        ("Pharmacy & Household Supplies", 1420.00, "Miscellaneous", "Expense", month_day(0, 25)),
-        # Previous month (months_back = 1)
-        ("Monthly Salary Credit", 92000.00, "Miscellaneous", "Income", month_day(1, 1)),
-        ("Apartment Rent & Maintenance", 18500.00, "Bills & Subscription", "Expense", month_day(1, 2)),
-        ("Nifty 50 Index SIP", 12000.00, "Investment", "Expense", month_day(1, 5)),
-        ("Supermarket Monthly Stockup", 6420.00, "Food & Grocery", "Expense", month_day(1, 8)),
-        ("Weekend Jaipur Train & Stay", 8950.00, "Travelling", "Expense", month_day(1, 14)),
-        ("Electricity & Mobile Postpaid", 2890.00, "Bills & Subscription", "Expense", month_day(1, 18)),
-        ("Desk Lamp & Stationery", 2640.00, "Shopping", "Expense", month_day(1, 21)),
-        ("Dinner with Friends", 2180.00, "Food & Grocery", "Expense", month_day(1, 26)),
+        # Current month
+        ("Monthly Salary Credit", "92000.00", "Salary", "Income", month_day(0, 1), "Primary employer"),
+        ("Freelance UI Consultation", "18500.00", "Freelance", "Income", month_day(0, 12), "Design audit"),
+        ("Apartment Rent & Maintenance", "18500.00", "Rent", "Expense", month_day(0, 2), "Monthly housing"),
+        ("Nifty 50 Index SIP", "12000.00", "Other Expense", "Expense", month_day(0, 5), "Monthly SIP debit"),
+        ("BigBasket Weekly Groceries", "4680.00", "Food", "Expense", month_day(0, 7), "Fresh produce & staples"),
+        ("Electricity & Fiber Broadband", "2740.00", "Bills", "Expense", month_day(0, 9), "Monthly utilities"),
+        ("Metro & Cab Commute", "2150.00", "Transportation", "Expense", month_day(0, 14), "Daily transit"),
+        ("Winter Apparel & Sneakers", "5890.00", "Shopping", "Expense", month_day(0, 16), "Seasonal shopping"),
+        ("Fresh Market & Cafe", "2433.00", "Food", "Expense", month_day(0, 20), "Coffee & pantry"),
+        ("Cloud & Streaming Subscriptions", "1299.00", "Entertainment", "Expense", month_day(0, 22), "Digital subscriptions"),
+        ("Pharmacy & Health Supplies", "1420.00", "Healthcare", "Expense", month_day(0, 25), "Routine medicines"),
+        # Previous month
+        ("Monthly Salary Credit", "92000.00", "Salary", "Income", month_day(1, 1), "Primary employer"),
+        ("Apartment Rent & Maintenance", "18500.00", "Rent", "Expense", month_day(1, 2), "Monthly housing"),
+        ("Nifty 50 Index SIP", "12000.00", "Other Expense", "Expense", month_day(1, 5), "Monthly SIP debit"),
+        ("Supermarket Monthly Stockup", "6420.00", "Food", "Expense", month_day(1, 8), "Monthly groceries"),
+        ("Weekend Jaipur Train & Stay", "8950.00", "Transportation", "Expense", month_day(1, 14), "Short trip"),
+        ("Electricity & Mobile Postpaid", "2890.00", "Bills", "Expense", month_day(1, 18), "Monthly utilities"),
+        ("Desk Lamp & Stationery", "2640.00", "Shopping", "Expense", month_day(1, 21), "Workspace"),
+        ("Dinner with Friends", "2180.00", "Food", "Expense", month_day(1, 26), "Dining out"),
         # 2 months back
-        ("Monthly Salary Credit", 88000.00, "Miscellaneous", "Income", month_day(2, 1)),
-        ("Dividend Payout", 3400.00, "Investment", "Income", month_day(2, 18)),
-        ("Apartment Rent & Maintenance", 18500.00, "Bills & Subscription", "Expense", month_day(2, 2)),
-        ("Nifty 50 Index SIP", 10000.00, "Investment", "Expense", month_day(2, 5)),
-        ("Groceries & Dairy", 5840.00, "Food & Grocery", "Expense", month_day(2, 11)),
-        ("Running Shoes & Backpack", 7450.00, "Shopping", "Expense", month_day(2, 15)),
-        ("Intercity Cab & Fuel", 3220.00, "Travelling", "Expense", month_day(2, 22)),
-        ("Utility Bills Bundle", 2410.00, "Bills & Subscription", "Expense", month_day(2, 24)),
+        ("Monthly Salary Credit", "88000.00", "Salary", "Income", month_day(2, 1), None),
+        ("Dividend Payout", "3400.00", "Investment", "Income", month_day(2, 18), "Quarterly dividend"),
+        ("Apartment Rent & Maintenance", "18500.00", "Rent", "Expense", month_day(2, 2), None),
+        ("Nifty 50 Index SIP", "10000.00", "Other Expense", "Expense", month_day(2, 5), None),
+        ("Groceries & Dairy", "5840.00", "Food", "Expense", month_day(2, 11), None),
+        ("Running Shoes & Backpack", "7450.00", "Shopping", "Expense", month_day(2, 15), None),
+        ("Intercity Cab & Fuel", "3220.00", "Transportation", "Expense", month_day(2, 22), None),
+        ("Utility Bills Bundle", "2410.00", "Bills", "Expense", month_day(2, 24), None),
         # 3 months back
-        ("Monthly Salary Credit", 88000.00, "Miscellaneous", "Income", month_day(3, 1)),
-        ("Apartment Rent & Maintenance", 18500.00, "Bills & Subscription", "Expense", month_day(3, 2)),
-        ("Nifty 50 Index SIP", 10000.00, "Investment", "Expense", month_day(3, 5)),
-        ("Flight Booking - Bengaluru", 9800.00, "Travelling", "Expense", month_day(3, 10)),
-        ("Groceries & Organic Produce", 5310.00, "Food & Grocery", "Expense", month_day(3, 13)),
-        ("Home Kitchen Appliances", 6900.00, "Shopping", "Expense", month_day(3, 19)),
-        ("Gift & Miscellaneous", 2300.00, "Miscellaneous", "Expense", month_day(3, 25)),
+        ("Monthly Salary Credit", "88000.00", "Salary", "Income", month_day(3, 1), None),
+        ("Apartment Rent & Maintenance", "18500.00", "Rent", "Expense", month_day(3, 2), None),
+        ("Nifty 50 Index SIP", "10000.00", "Other Expense", "Expense", month_day(3, 5), None),
+        ("Flight Booking - Bengaluru", "9800.00", "Transportation", "Expense", month_day(3, 10), None),
+        ("Groceries & Organic Produce", "5310.00", "Food", "Expense", month_day(3, 13), None),
+        ("Home Kitchen Appliances", "6900.00", "Shopping", "Expense", month_day(3, 19), None),
+        ("Online Course Subscription", "2300.00", "Education", "Expense", month_day(3, 25), None),
         # 4 months back
-        ("Monthly Salary Credit", 88000.00, "Miscellaneous", "Income", month_day(4, 1)),
-        ("Apartment Rent & Maintenance", 18500.00, "Bills & Subscription", "Expense", month_day(4, 2)),
-        ("Nifty 50 Index SIP", 10000.00, "Investment", "Expense", month_day(4, 5)),
-        ("Groceries & Meals", 6120.00, "Food & Grocery", "Expense", month_day(4, 12)),
-        ("Electricity & Internet", 2680.00, "Bills & Subscription", "Expense", month_day(4, 17)),
-        ("Books & Electronics", 4350.00, "Shopping", "Expense", month_day(4, 23)),
-        ("Local Transit", 1890.00, "Travelling", "Expense", month_day(4, 27)),
+        ("Monthly Salary Credit", "88000.00", "Salary", "Income", month_day(4, 1), None),
+        ("Apartment Rent & Maintenance", "18500.00", "Rent", "Expense", month_day(4, 2), None),
+        ("Nifty 50 Index SIP", "10000.00", "Other Expense", "Expense", month_day(4, 5), None),
+        ("Groceries & Meals", "6120.00", "Food", "Expense", month_day(4, 12), None),
+        ("Electricity & Internet", "2680.00", "Bills", "Expense", month_day(4, 17), None),
+        ("Books & Electronics", "4350.00", "Shopping", "Expense", month_day(4, 23), None),
+        ("Local Transit", "1890.00", "Transportation", "Expense", month_day(4, 27), None),
         # 5 months back
-        ("Monthly Salary Credit", 85000.00, "Miscellaneous", "Income", month_day(5, 1)),
-        ("Apartment Rent & Maintenance", 18500.00, "Bills & Subscription", "Expense", month_day(5, 2)),
-        ("PPF & Mutual Fund Contribution", 15000.00, "Investment", "Expense", month_day(5, 6)),
-        ("Groceries & Pantry", 5600.00, "Food & Grocery", "Expense", month_day(5, 10)),
-        ("Monsoon Wardrobe Refresh", 5200.00, "Shopping", "Expense", month_day(5, 16)),
-        ("Cab & Train Pass", 2750.00, "Travelling", "Expense", month_day(5, 21)),
-        ("Health Checkup & Misc", 3100.00, "Miscellaneous", "Expense", month_day(5, 26)),
+        ("Monthly Salary Credit", "85000.00", "Salary", "Income", month_day(5, 1), None),
+        ("Apartment Rent & Maintenance", "18500.00", "Rent", "Expense", month_day(5, 2), None),
+        ("PPF & Mutual Fund Contribution", "15000.00", "Other Expense", "Expense", month_day(5, 6), None),
+        ("Groceries & Pantry", "5600.00", "Food", "Expense", month_day(5, 10), None),
+        ("Monsoon Wardrobe Refresh", "5200.00", "Shopping", "Expense", month_day(5, 16), None),
+        ("Cab & Train Pass", "2750.00", "Transportation", "Expense", month_day(5, 21), None),
+        ("Health Checkup", "3100.00", "Healthcare", "Expense", month_day(5, 26), None),
     ]
 
-    with get_connection() as conn:
-        conn.executemany(
-            """
-            INSERT INTO transactions (title, amount, category, transaction_type, date)
-            VALUES (?, ?, ?, ?, ?);
-            """,
-            demo_transactions,
-        )
+    for title, amt, cat_name, tx_type, tx_date, notes in demo_transactions:
+        add_transaction(title, amt, cat_name, tx_type, tx_date, notes=notes)
 
+    # Overall monthly budget via backend budget_service
+    cur_ym = f"{today.year:04d}-{today.month:02d}"
+    backend.set_monthly_budget(cur_ym, Decimal("55000.00"))
+
+    with database_transaction() as conn:
         now_iso = datetime.now().isoformat(timespec="seconds")
-        demo_budgets = [
-            ("Food & Grocery", 9000.00, now_iso),
-            ("Bills & Subscription", 24000.00, now_iso),
+        demo_cat_budgets = [
+            ("Food", 9000.00, now_iso),
+            ("Rent", 19000.00, now_iso),
+            ("Bills", 4000.00, now_iso),
             ("Shopping", 6500.00, now_iso),
-            ("Travelling", 5000.00, now_iso),
-            ("Investment", 15000.00, now_iso),
-            ("Miscellaneous", 4000.00, now_iso),
+            ("Transportation", 5000.00, now_iso),
+            ("Entertainment", 2000.00, now_iso),
         ]
         conn.executemany(
-            "INSERT INTO budgets (category, monthly_limit, updated_at) VALUES (?, ?, ?);",
-            demo_budgets,
+            "INSERT INTO category_budgets (category, monthly_limit, updated_at) VALUES (?, ?, ?);",
+            demo_cat_budgets,
         )
 
         demo_bills = [
@@ -1359,10 +1401,7 @@ def load_demo_data() -> None:
             ("Annual Term Insurance", 14200.00, "Yearly", (today + timedelta(days=45)).isoformat(), "Upcoming"),
         ]
         conn.executemany(
-            """
-            INSERT INTO bills (name, amount, billing_cycle, next_due_date, status)
-            VALUES (?, ?, ?, ?, ?);
-            """,
+            "INSERT INTO bills (name, amount, billing_cycle, next_due_date, status) VALUES (?, ?, ?, ?, ?);",
             demo_bills,
         )
 
@@ -1374,10 +1413,7 @@ def load_demo_data() -> None:
             ("Emergency Liquid FD", 50000.00, "Fixed Deposit", month_day(4, 3), "6-month sweep FD"),
         ]
         conn.executemany(
-            """
-            INSERT INTO investments (name, amount, investment_type, date, notes)
-            VALUES (?, ?, ?, ?, ?);
-            """,
+            "INSERT INTO investments (name, amount, investment_type, date, notes) VALUES (?, ?, ?, ?, ?);",
             demo_investments,
         )
 
@@ -1387,10 +1423,7 @@ def load_demo_data() -> None:
             ("Laptop Upgrade Fund", 110000.00, 42000.00, (today + timedelta(days=240)).isoformat(), 0),
         ]
         conn.executemany(
-            """
-            INSERT INTO goals (name, target_amount, current_amount, target_date, is_primary)
-            VALUES (?, ?, ?, ?, ?);
-            """,
+            "INSERT INTO goals (name, target_amount, current_amount, target_date, is_primary) VALUES (?, ?, ?, ?, ?);",
             demo_goals,
         )
 
@@ -1399,10 +1432,7 @@ def load_demo_data() -> None:
             ("Salary Account Debit", "ICICI Bank", "RuPay", "Debit", "9104", 30000.00),
         ]
         conn.executemany(
-            """
-            INSERT INTO cards (nickname, issuer, network, card_type, last4, monthly_limit)
-            VALUES (?, ?, ?, ?, ?, ?);
-            """,
+            "INSERT INTO cards (nickname, issuer, network, card_type, last4, monthly_limit) VALUES (?, ?, ?, ?, ?, ?);",
             demo_cards,
         )
 

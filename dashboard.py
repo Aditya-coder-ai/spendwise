@@ -1,4 +1,4 @@
-﻿"""Dashboard page: summary cards, monthly bar chart, category donut, recent transactions, and bills preview."""
+"""Dashboard page integrated with SpendWise backend summary and reporting services."""
 
 from __future__ import annotations
 
@@ -9,8 +9,9 @@ from typing import Callable
 import plotly.graph_objects as go
 import streamlit as st
 
-import ui_database as database
+import backend
 import styles
+import ui_database as database
 
 
 def _build_sparkline_svg(values: list[float], stroke_color: str) -> str:
@@ -60,8 +61,11 @@ def _render_summary_cards(
     selected_month: int,
     currency: str,
     navigate_to: Callable[..., None],
-) -> None:
+) -> backend.DashboardSummary:
     hide_balance = bool(st.session_state.get("hide_balance", False))
+    target_ym = f"{selected_year:04d}-{selected_month:02d}"
+
+    dash = backend.get_dashboard_summary(month=target_ym, recent_limit=6)
     acct = database.get_account_summary(selected_year, selected_month)
     monthly = database.get_monthly_summary(selected_year, selected_month)
     inv_summary = database.get_investments_summary()
@@ -84,11 +88,14 @@ def _render_summary_cards(
     bal_sub = (
         "Balance masked"
         if hide_balance
-        else f"Income {styles.format_currency(acct['total_income'], currency, decimals=0)} · Expenses {styles.format_currency(acct['total_expense'], currency, decimals=0)}"
+        else (
+            f"Income {styles.format_paise(dash['total_income_paise'], currency)} · "
+            f"Expenses {styles.format_paise(dash['total_expense_paise'], currency)}"
+        )
     )
     card_1 = styles.metric_card_html(
         "Account Balance",
-        styles.format_currency(acct["balance"], currency, masked=hide_balance),
+        styles.format_paise(dash["available_balance_paise"], currency, masked=hide_balance),
         "💼",
         styles.COLORS["primary_tint"],
         styles.COLORS["primary"],
@@ -102,7 +109,7 @@ def _render_summary_cards(
     prev_m_abbr = calendar.month_abbr[prev_m_idx]
     cur_m_abbr = calendar.month_abbr[selected_month]
     exp_pct = monthly["expense_change_pct"]
-    if monthly["total_expense"] == 0 and monthly["prev_expense"] == 0:
+    if dash["monthly_expense_paise"] == 0 and monthly["prev_expense"] == 0:
         exp_trend = f"• No expenses in {cur_m_abbr}"
         exp_tone = "neutral"
     elif exp_pct is None:
@@ -120,7 +127,7 @@ def _render_summary_cards(
 
     card_2 = styles.metric_card_html(
         f"Monthly Expenses ({cur_m_abbr})",
-        styles.format_currency(monthly["total_expense"], currency),
+        styles.format_paise(dash["monthly_expense_paise"], currency),
         "🧾",
         styles.COLORS["negative_bg"],
         styles.COLORS["negative"],
@@ -205,6 +212,21 @@ def _render_summary_cards(
         unsafe_allow_html=True,
     )
 
+    budget_status = dash["budget_status"]
+    if budget_status["has_budget"] and budget_status["alerts"]:
+        util = budget_status["utilization_pct"] or 0.0
+        if budget_status["is_overspent"]:
+            st.error(
+                f"Overall {cur_m_abbr} budget exceeded ({util:.1f}% used: "
+                f"{styles.format_paise(budget_status['spent_paise'], currency)} of "
+                f"{styles.format_paise(budget_status['budget_paise'] or 0, currency)})."
+            )
+        else:
+            st.warning(
+                f"Overall {cur_m_abbr} budget is at {util:.1f}% "
+                f"({styles.format_paise(budget_status['remaining_paise'] or 0, currency)} remaining)."
+            )
+
     if not goals:
         _, cta_col = st.columns([3, 1])
         with cta_col:
@@ -212,8 +234,15 @@ def _render_summary_cards(
                 navigate_to("Goals")
                 st.rerun()
 
+    return dash
 
-def _render_monthly_expenses_chart(selected_year: int, selected_month: int, currency: str, navigate_to: Callable[..., None]) -> None:
+
+def _render_monthly_expenses_chart(
+    selected_year: int,
+    selected_month: int,
+    currency: str,
+    navigate_to: Callable[..., None],
+) -> None:
     with st.container(border=True):
         h_left, h_right = st.columns([1.8, 1], vertical_alignment="center")
         with h_left:
@@ -273,7 +302,6 @@ def _render_monthly_expenses_chart(selected_year: int, selected_month: int, curr
         y_ceiling = tickvals[-1] if tickvals else max_val * 1.15
 
         fig = go.Figure()
-        # Subtle pale reference bars behind main bars (design.md Section 7.2)
         fig.add_trace(
             go.Bar(
                 x=labels,
@@ -333,17 +361,18 @@ def _render_top_categories_chart(selected_year: int, selected_month: int, curren
             start_iso = f"{s_year:04d}-{s_month:02d}-01"
             end_iso = f"{selected_year:04d}-{selected_month:02d}-{last_day:02d}"
         else:
-            start_iso, end_iso = None, None
+            start_iso, end_iso = "1900-01-01", "9999-12-31"
 
-        totals = database.get_category_totals(start_iso, end_iso, "Expense")
-        grand_total = sum(item["total"] for item in totals)
+        summary = backend.get_category_expense_summary(start_iso, end_iso)
+        categories = summary["categories"]
+        grand_total = float(backend.paise_to_rupees(summary["total_expense_paise"]))
 
         st.markdown(
             f'<p class="sw-section-sub">Spending distribution · {styles.esc(cat_period)}</p>',
             unsafe_allow_html=True,
         )
 
-        if not totals or grand_total <= 0:
+        if not categories or grand_total <= 0:
             styles.render_empty_state(
                 "No category spending yet",
                 "Expense categories will appear here once transactions are recorded.",
@@ -351,13 +380,13 @@ def _render_top_categories_chart(selected_year: int, selected_month: int, curren
             )
             return
 
-        labels = [item["category"] for item in totals]
-        values = [item["total"] for item in totals]
-        colors = [styles.CATEGORY_COLORS.get(cat, styles.COLORS["primary"]) for cat in labels]
+        labels = [item["category_name"] for item in categories]
+        values = [float(backend.paise_to_rupees(item["amount_paise"])) for item in categories]
+        colors = [styles.get_category_meta(cat)["color"] for cat in labels]
         hover_texts = [
-            f"<b>{item['category']}</b><br>{styles.format_currency(item['total'], currency)} "
-            f"({(item['total'] / grand_total) * 100:.1f}%)"
-            for item in totals
+            f"<b>{item['category_name']}</b><br>"
+            f"{styles.format_paise(item['amount_paise'], currency)} ({item['percentage_formatted']})"
+            for item in categories
         ]
 
         fig = go.Figure(
@@ -394,11 +423,10 @@ def _render_top_categories_chart(selected_year: int, selected_month: int, curren
         st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
 
         legend_rows = []
-        for item in totals:
-            cat = item["category"]
-            color = styles.CATEGORY_COLORS.get(cat, styles.COLORS["primary"])
-            pct = (item["total"] / grand_total) * 100.0
-            amt_txt = styles.format_currency(item["total"], currency)
+        for item in categories:
+            cat = item["category_name"]
+            color = styles.get_category_meta(cat)["color"]
+            amt_txt = styles.format_paise(item["amount_paise"], currency)
             legend_rows.append(
                 f"""
                 <div class="sw-legend-row">
@@ -407,7 +435,7 @@ def _render_top_categories_chart(selected_year: int, selected_month: int, curren
                         <span>{styles.esc(cat)}</span>
                     </div>
                     <div class="sw-legend-val">
-                        {styles.esc(amt_txt)} <span style="color:{styles.COLORS['text_secondary']};font-weight:400;">({pct:.0f}%)</span>
+                        {styles.esc(amt_txt)} <span style="color:{styles.COLORS['text_secondary']};font-weight:400;">({float(item['percentage']):.0f}%)</span>
                     </div>
                 </div>
                 """
@@ -415,7 +443,11 @@ def _render_top_categories_chart(selected_year: int, selected_month: int, curren
         st.markdown("".join(legend_rows), unsafe_allow_html=True)
 
 
-def _render_recent_transactions(currency: str, navigate_to: Callable[..., None]) -> None:
+def _render_recent_transactions(
+    recent: list[backend.Transaction],
+    currency: str,
+    navigate_to: Callable[..., None],
+) -> None:
     with st.container(border=True):
         h_left, h_right = st.columns([2.2, 1], vertical_alignment="center")
         with h_left:
@@ -426,7 +458,6 @@ def _render_recent_transactions(currency: str, navigate_to: Callable[..., None])
                 navigate_to("All Expenses")
                 st.rerun()
 
-        recent = database.get_transactions(limit=6)
         if not recent:
             styles.render_empty_state(
                 "No transactions yet",
@@ -440,18 +471,18 @@ def _render_recent_transactions(currency: str, navigate_to: Callable[..., None])
 
         rows_html: list[str] = []
         for tx in recent:
-            is_inc = tx["transaction_type"] == "Income"
+            is_inc = tx["transaction_type"] == "income"
             amt_cls = "sw-amount-pos" if is_inc else "sw-amount-neg"
-            amt_txt = styles.format_currency(
-                tx["amount"] if is_inc else -tx["amount"],
+            amt_txt = styles.format_paise(
+                tx["amount_paise"] if is_inc else -tx["amount_paise"],
                 currency=currency,
                 show_sign=True,
             )
             rows_html.append(
                 "<tr>"
                 f"<td><strong>{styles.esc(tx['title'])}</strong></td>"
-                f"<td>{styles.category_badge_html(tx['category'])}</td>"
-                f"<td style='color:{styles.COLORS['text_secondary']};white-space:nowrap;'>{styles.esc(styles.format_date_display(tx['date']))}</td>"
+                f"<td>{styles.category_badge_html(tx['category_name'])}</td>"
+                f"<td style='color:{styles.COLORS['text_secondary']};white-space:nowrap;'>{styles.esc(styles.format_date_display(tx['transaction_date']))}</td>"
                 f"<td>{styles.type_badge_html(tx['transaction_type'])}</td>"
                 f"<td class='{amt_cls}' style='text-align:right;'>{styles.esc(amt_txt)}</td>"
                 "</tr>"
@@ -561,7 +592,7 @@ def render(currency: str = "INR", navigate_to: Callable[..., None] | None = None
             st.rerun()
 
     sel_year, sel_month = selected_ym
-    _render_summary_cards(sel_year, sel_month, currency, navigate_to)
+    dash = _render_summary_cards(sel_year, sel_month, currency, navigate_to)
 
     chart_left, chart_right = st.columns([1.45, 1], gap="medium")
     with chart_left:
@@ -571,6 +602,6 @@ def render(currency: str = "INR", navigate_to: Callable[..., None] | None = None
 
     bottom_left, bottom_right = st.columns([1.6, 1], gap="medium")
     with bottom_left:
-        _render_recent_transactions(currency, navigate_to)
+        _render_recent_transactions(dash["recent_transactions"], currency, navigate_to)
     with bottom_right:
         _render_bills_preview(currency, navigate_to)

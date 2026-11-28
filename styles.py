@@ -1,4 +1,4 @@
-﻿"""Design tokens, shared CSS, Indian currency formatters, and reusable UI helpers for SpendWise."""
+"""Design tokens, shared CSS, Indian currency formatters, and reusable UI helpers for SpendWise."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from typing import Any
 
 import streamlit as st
 
-from ui_database import CATEGORIES
+from backend.money import format_inr, paise_to_rupees
 
 # ---------------------------------------------------------------------------
 # Design Tokens
@@ -41,16 +41,49 @@ COLORS: dict[str, str] = {
 }
 
 CATEGORY_META: dict[str, dict[str, str]] = {
+    # Expense categories (backend defaults + aliases)
+    "Food": {"color": "#3B82F6", "bg": "#EDF4FF", "icon": "🛒"},
     "Food & Grocery": {"color": "#3B82F6", "bg": "#EDF4FF", "icon": "🛒"},
-    "Investment": {"color": "#E9A52A", "bg": "#FEF6E6", "icon": "📈"},
     "Shopping": {"color": "#27AE78", "bg": "#EAF8F2", "icon": "🛍"},
+    "Transportation": {"color": "#9B62D9", "bg": "#F4EEFC", "icon": "✈"},
     "Travelling": {"color": "#9B62D9", "bg": "#F4EEFC", "icon": "✈"},
-    "Miscellaneous": {"color": "#F97316", "bg": "#FFF1E7", "icon": "📦"},
+    "Bills": {"color": "#27BFC4", "bg": "#E9F9FA", "icon": "🧾"},
     "Bills & Subscription": {"color": "#27BFC4", "bg": "#E9F9FA", "icon": "🧾"},
+    "Rent": {"color": "#5965F5", "bg": "#EEF0FE", "icon": "🏠"},
+    "Healthcare": {"color": "#E45B67", "bg": "#FDEEEF", "icon": "🏥"},
+    "Education": {"color": "#0EA5E9", "bg": "#EBF7FE", "icon": "📚"},
+    "Entertainment": {"color": "#EC4899", "bg": "#FDF0F6", "icon": "🎬"},
+    "Other Expense": {"color": "#F97316", "bg": "#FFF1E7", "icon": "📦"},
+    "Miscellaneous": {"color": "#F97316", "bg": "#FFF1E7", "icon": "📦"},
+    # Income categories (backend defaults)
+    "Salary": {"color": "#27AE78", "bg": "#EAF8F2", "icon": "💼"},
+    "Business": {"color": "#3B82F6", "bg": "#EDF4FF", "icon": "🏢"},
+    "Freelance": {"color": "#9B62D9", "bg": "#F4EEFC", "icon": "💻"},
+    "Investment": {"color": "#E9A52A", "bg": "#FEF6E6", "icon": "📈"},
+    "Other Income": {"color": "#27BFC4", "bg": "#E9F9FA", "icon": "💰"},
 }
 
-# Ensure shared category list consistency
-CATEGORY_COLORS: dict[str, str] = {cat: CATEGORY_META[cat]["color"] for cat in CATEGORIES}
+_FALLBACK_PALETTE: tuple[tuple[str, str, str], ...] = (
+    ("#5965F5", "#EEF0FE", "🏷"),
+    ("#3B82F6", "#EDF4FF", "🏷"),
+    ("#27AE78", "#EAF8F2", "🏷"),
+    ("#9B62D9", "#F4EEFC", "🏷"),
+    ("#27BFC4", "#E9F9FA", "🏷"),
+    ("#E9A52A", "#FEF6E6", "🏷"),
+    ("#F97316", "#FFF1E7", "🏷"),
+)
+
+
+def get_category_meta(category: str) -> dict[str, str]:
+    """Return consistent color, badge tint, and icon for default or custom categories."""
+    if category in CATEGORY_META:
+        return CATEGORY_META[category]
+    idx = sum(ord(ch) for ch in str(category)) % len(_FALLBACK_PALETTE)
+    color, bg, icon = _FALLBACK_PALETTE[idx]
+    return {"color": color, "bg": bg, "icon": icon}
+
+
+CATEGORY_COLORS: dict[str, str] = {cat: meta["color"] for cat, meta in CATEGORY_META.items()}
 
 CURRENCY_SYMBOLS: dict[str, str] = {
     "INR": "₹",
@@ -128,6 +161,25 @@ def format_currency(
         else _format_western_grouping(int_part)
     )
     return f"{sign}{symbol}{grouped}{dec_suffix}"
+
+
+def format_paise(
+    paise: int,
+    currency: str = "INR",
+    show_sign: bool = False,
+    masked: bool = False,
+) -> str:
+    """Format backend integer paise cleanly using backend.money helpers."""
+    if masked:
+        symbol = CURRENCY_SYMBOLS.get(currency, "₹")
+        return f"{symbol} ••••••"
+    if currency == "INR":
+        formatted = format_inr(paise)
+        if show_sign and paise > 0:
+            return f"+{formatted}"
+        return formatted
+    rupees = float(paise_to_rupees(paise))
+    return format_currency(rupees, currency=currency, show_sign=show_sign, masked=False)
 
 
 def format_date_display(iso_date: str | date | datetime) -> str:
@@ -780,7 +832,7 @@ def metric_card_html(
 
 def category_badge_html(category: str) -> str:
     """Render an accessible category badge with color dot, icon, and label."""
-    meta = CATEGORY_META.get(category, {"color": "#777D8D", "bg": "#F2F3F7", "icon": "•"})
+    meta = get_category_meta(category)
     return (
         f'<span class="sw-badge" style="background:{meta["bg"]};color:{COLORS["text_primary"]};">'
         f'<span class="sw-dot" style="background:{meta["color"]};"></span>'
@@ -791,7 +843,7 @@ def category_badge_html(category: str) -> str:
 
 def type_badge_html(tx_type: str) -> str:
     """Render an Income/Expense pill using both icon, label, and color."""
-    if tx_type == "Income":
+    if str(tx_type).lower() == "income":
         return (
             f'<span class="sw-badge" style="background:{COLORS["positive_bg"]};color:#1D865B;">'
             "↗ Income</span>"

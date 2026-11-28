@@ -1,4 +1,4 @@
-﻿"""SpendWise — Personal Finance Management Web Application entry point."""
+"""SpendWise — Personal Finance Management Web Application entry point."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from typing import Callable
 from PIL import Image
 import streamlit as st
 
+from backend.exceptions import SpendWiseError
 import account_pages
 import budgets
 import dashboard
@@ -145,6 +146,7 @@ def _render_sidebar(settings: dict[str, str], has_data: bool) -> None:
         if st.button("Load demo data", key="sidebar_load_demo", width="stretch"):
             database.load_demo_data()
             st.session_state["confirm_sidebar_reset"] = False
+            st.cache_data.clear()
             st.toast("Sample demo data loaded.", icon="✅")
             st.rerun()
 
@@ -160,6 +162,7 @@ def _render_sidebar(settings: dict[str, str], has_data: bool) -> None:
                     if st.button("Confirm", key="sidebar_clear_yes", width="stretch"):
                         database.clear_all_data()
                         st.session_state["confirm_sidebar_reset"] = False
+                        st.cache_data.clear()
                         st.toast("All records cleared.", icon="🗑")
                         st.rerun()
                 with c2:
@@ -248,9 +251,14 @@ def main() -> None:
     try:
         with st.spinner(f"Loading {active_page}..."):
             page_fn()
+    except SpendWiseError as exc:
+        st.error(str(exc))
+        if st.button("Return to Dashboard", key="error_home_btn"):
+            navigate_to("Dashboard")
+            st.rerun()
     except Exception as exc:
         st.error(f"Unable to load {active_page}: {exc}")
-        if st.button("Return to Dashboard", key="error_home_btn"):
+        if st.button("Return to Dashboard", key="error_home_btn_unexpected"):
             navigate_to("Dashboard")
             st.rerun()
 

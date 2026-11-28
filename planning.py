@@ -8,7 +8,6 @@ from typing import Any
 import plotly.graph_objects as go
 import streamlit as st
 
-import ui_database as database
 from ui_database import (
     BILL_CYCLES,
     BILL_STATUSES,
@@ -17,7 +16,9 @@ from ui_database import (
     INVESTMENT_TYPES,
     ValidationError,
 )
+from backend.exceptions import SpendWiseError
 import styles
+import ui_database as database
 
 
 # ---------------------------------------------------------------------------
@@ -172,7 +173,7 @@ def render_bills(currency: str = "INR") -> None:
                                 database.add_bill(b_name, b_amount, b_cycle, b_due, b_status)
                                 st.toast("Bill added.", icon="✅")
                             st.rerun()
-                        except ValidationError as exc:
+                        except SpendWiseError as exc:
                             st.error(str(exc))
 
     with list_col:
@@ -355,7 +356,7 @@ def render_investments(currency: str = "INR") -> None:
                 )
                 record_tx = False
                 if not is_edit:
-                    record_tx = st.checkbox("Also log as an 'Investment' Expense transaction", value=False)
+                    record_tx = st.checkbox("Also log as an Expense transaction", value=False)
 
                 s1, s2 = st.columns(2)
                 with s1:
@@ -382,7 +383,7 @@ def render_investments(currency: str = "INR") -> None:
                                 database.add_investment(i_name, i_amt, i_type, i_date, i_notes, record_expense=record_tx)
                                 st.toast("Investment recorded.", icon="✅")
                             st.rerun()
-                        except ValidationError as exc:
+                        except SpendWiseError as exc:
                             st.error(str(exc))
 
     with col_chart:
@@ -604,7 +605,7 @@ def render_goals(currency: str = "INR") -> None:
                                 database.add_goal(g_name, g_target, g_current, g_date, is_primary=g_primary)
                                 st.toast("Goal created.", icon="✅")
                             st.rerun()
-                        except ValidationError as exc:
+                        except SpendWiseError as exc:
                             st.error(str(exc))
 
     with col_list:

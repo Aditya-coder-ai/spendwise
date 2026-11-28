@@ -1,4 +1,4 @@
-﻿"""Insights & Analytics reporting pages: descriptive spending summaries and interactive Plotly charts."""
+"""Insights & Analytics reporting pages wired to backend report services."""
 
 from __future__ import annotations
 
@@ -9,9 +9,9 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-import ui_database as database
-from ui_database import CATEGORIES
+import backend
 import styles
+import ui_database as database
 
 
 def _period_bounds(period_label: str) -> tuple[date, date]:
@@ -28,11 +28,11 @@ def _period_bounds(period_label: str) -> tuple[date, date]:
         return date(y, mz + 1, 1), today
     if period_label == "This Year":
         return date(today.year, 1, 1), today
-    return date(2000, 1, 1), today
+    return date(1900, 1, 1), date(9999, 12, 31)
 
 
 def render_insights(currency: str = "INR") -> None:
-    """Render descriptive, data-grounded Insights (no unsupported financial advice)."""
+    """Render descriptive, data-grounded Insights via ``backend.report_service``."""
     styles.render_page_header(
         "Spending Insights",
         "Descriptive summaries of your recorded income, expenses, category concentration, budgets, and bills.",
@@ -49,11 +49,9 @@ def render_insights(currency: str = "INR") -> None:
         )
 
     start_d, end_d = _period_bounds(period_choice)
-    start_iso = None if period_choice == "All Time" else start_d.isoformat()
-    end_iso = None if period_choice == "All Time" else end_d.isoformat()
+    dr_summary = backend.get_date_range_summary(start_d, end_d)
 
-    txs = database.get_transactions(start_date=start_iso, end_date=end_iso)
-    if not txs:
+    if dr_summary["transaction_count"] == 0:
         with st.container(border=True):
             styles.render_empty_state(
                 "No transactions in this period",
@@ -62,53 +60,53 @@ def render_insights(currency: str = "INR") -> None:
             )
         return
 
-    income = sum(t["amount"] for t in txs if t["transaction_type"] == "Income")
-    expense = sum(t["amount"] for t in txs if t["transaction_type"] == "Expense")
-    net_savings = income - expense
-    savings_rate = (net_savings / income) * 100.0 if income > 0 else None
+    income_paise = dr_summary["income_paise"]
+    expense_paise = dr_summary["expense_paise"]
+    net_paise = dr_summary["net_paise"]
+    savings_rate = (net_paise / income_paise) * 100.0 if income_paise > 0 else None
 
-    cat_totals = database.get_category_totals(start_iso, end_iso, "Expense")
-    top_cat = cat_totals[0] if cat_totals else None
+    expense_breakdown = dr_summary["expense_breakdown"]
+    top_cat = expense_breakdown[0] if expense_breakdown else None
 
     st.markdown(
         f"""
         <div class="sw-metrics-grid">
             {styles.metric_card_html(
                 "Recorded Income",
-                styles.format_currency(income, currency),
+                styles.format_paise(income_paise, currency),
                 "↗",
                 styles.COLORS["positive_bg"],
                 styles.COLORS["positive"],
-                f"{sum(1 for t in txs if t['transaction_type'] == 'Income')} income transactions",
-                "positive" if income > 0 else "neutral",
+                f"{dr_summary['income_count']} income transactions",
+                "positive" if income_paise > 0 else "neutral",
             )}
             {styles.metric_card_html(
                 "Recorded Expenses",
-                styles.format_currency(expense, currency),
+                styles.format_paise(expense_paise, currency),
                 "↙",
                 styles.COLORS["negative_bg"],
                 styles.COLORS["negative"],
-                f"{sum(1 for t in txs if t['transaction_type'] == 'Expense')} expense transactions",
-                "negative" if expense > 0 else "neutral",
+                f"{dr_summary['expense_count']} expense transactions",
+                "negative" if expense_paise > 0 else "neutral",
             )}
             {styles.metric_card_html(
                 "Net Savings",
-                styles.format_currency(net_savings, currency, show_sign=True),
+                styles.format_paise(net_paise, currency, show_sign=True),
                 "💎",
                 styles.COLORS["primary_tint"],
                 styles.COLORS["primary"],
                 f"Savings rate: {savings_rate:.1f}%" if savings_rate is not None else "No income in period",
-                "positive" if net_savings > 0 else ("negative" if net_savings < 0 else "neutral"),
+                "positive" if net_paise > 0 else ("negative" if net_paise < 0 else "neutral"),
             )}
             {styles.metric_card_html(
                 "Highest Expense Category",
-                top_cat["category"] if top_cat else "None",
+                top_cat["category_name"] if top_cat else "None",
                 "🏷",
                 styles.COLORS["warning_bg"],
                 styles.COLORS["warning"],
                 (
-                    f"{styles.format_currency(top_cat['total'], currency)} ({(top_cat['total'] / expense) * 100:.1f}%)"
-                    if top_cat and expense > 0
+                    f"{styles.format_paise(top_cat['amount_paise'], currency)} ({top_cat['percentage_formatted']})"
+                    if top_cat and expense_paise > 0
                     else "No expenses recorded"
                 ),
                 "neutral",
@@ -126,19 +124,19 @@ def render_insights(currency: str = "INR") -> None:
                 f'<p class="sw-section-sub">Observed spending across categories ({styles.esc(period_choice)})</p>',
                 unsafe_allow_html=True,
             )
-            if not cat_totals or expense <= 0:
+            if not expense_breakdown or expense_paise <= 0:
                 styles.render_empty_state("No expenses recorded", "No expense categories to summarize.", "🏷")
             else:
-                for item in cat_totals:
-                    share = (item["total"] / expense) * 100.0
-                    color = styles.CATEGORY_COLORS.get(item["category"], styles.COLORS["primary"])
+                for item in expense_breakdown:
+                    share = float(item["percentage"])
+                    color = styles.get_category_meta(item["category_name"])["color"]
                     st.markdown(
                         f"""
                         <div style="margin-bottom:12px;">
                             <div style="display:flex;justify-content:space-between;align-items:center;font-size:13px;">
-                                {styles.category_badge_html(item['category'])}
+                                {styles.category_badge_html(item['category_name'])}
                                 <span style="font-weight:600;color:{styles.COLORS['text_primary']};font-variant-numeric:tabular-nums;">
-                                    {styles.esc(styles.format_currency(item['total'], currency))} ({share:.1f}%)
+                                    {styles.esc(styles.format_paise(item['amount_paise'], currency))} ({share:.1f}%)
                                 </span>
                             </div>
                             <div class="sw-progress-track">
@@ -153,11 +151,13 @@ def render_insights(currency: str = "INR") -> None:
         with st.container(border=True):
             st.markdown('<p class="sw-section-title">Observed Period Highlights</p>', unsafe_allow_html=True)
             st.markdown(
-                '<p class="sw-section-sub">Factual takeaways computed directly from your database</p>',
+                '<p class="sw-section-sub">Factual takeaways computed directly via backend report services</p>',
                 unsafe_allow_html=True,
             )
 
             today = date.today()
+            cur_ym = f"{today.year:04d}-{today.month:02d}"
+            cur_month_report = backend.get_monthly_report(cur_ym)
             cur_month = database.get_monthly_summary(today.year, today.month)
             budgets_prog = database.get_budget_progress(today.year, today.month)
             bills = database.get_bills()
@@ -173,31 +173,38 @@ def render_insights(currency: str = "INR") -> None:
                 direction = "above" if pct > 0 else "below"
                 highlights.append(
                     f"Spending in {calendar.month_name[today.month]} is **{abs(pct):.1f}% {direction}** "
-                    f"the previous month ({styles.format_currency(cur_month['total_expense'], currency)} vs "
+                    f"the previous month ({styles.format_paise(cur_month_report['expense_paise'], currency)} vs "
                     f"{styles.format_currency(cur_month['prev_expense'], currency)})."
                 )
             else:
                 highlights.append(
                     f"Recorded expenses in {calendar.month_name[today.month]} total "
-                    f"**{styles.format_currency(cur_month['total_expense'], currency)}**."
+                    f"**{styles.format_paise(cur_month_report['expense_paise'], currency)}**."
                 )
 
-            if top_cat and expense > 0:
+            if top_cat and expense_paise > 0:
                 highlights.append(
-                    f"**{top_cat['category']}** accounts for **{(top_cat['total'] / expense) * 100:.1f}%** "
-                    f"of expenses across **{top_cat['count']}** transaction(s) in the selected window."
+                    f"**{top_cat['category_name']}** accounts for **{top_cat['percentage_formatted']}** "
+                    f"of expenses across **{top_cat['transaction_count']}** transaction(s) in the selected window."
                 )
 
-            if budgets_prog:
+            overall_b = cur_month_report["budget_status"]
+            if overall_b["has_budget"]:
+                highlights.append(
+                    f"Overall {calendar.month_abbr[today.month]} budget is **{overall_b['utilization_pct']:.1f}%** used "
+                    f"({styles.format_paise(overall_b['spent_paise'], currency)} of "
+                    f"{styles.format_paise(overall_b['budget_paise'] or 0, currency)})."
+                )
+            elif budgets_prog:
                 over_cnt = sum(1 for b in budgets_prog if b["status"] == "Over budget")
                 near_cnt = sum(1 for b in budgets_prog if b["status"] == "Near limit")
                 on_track_cnt = sum(1 for b in budgets_prog if b["status"] == "On track")
                 highlights.append(
-                    f"Current month budgets: **{on_track_cnt}** on track, **{near_cnt}** near limit, "
+                    f"Category budgets this month: **{on_track_cnt}** on track, **{near_cnt}** near limit, "
                     f"and **{over_cnt}** over budget."
                 )
             else:
-                highlights.append("No monthly category budgets are currently configured.")
+                highlights.append("No monthly overall or category budgets are currently configured.")
 
             if upcoming_30:
                 due_sum = sum(b["amount"] for b in upcoming_30)
@@ -213,11 +220,13 @@ def render_insights(currency: str = "INR") -> None:
 
 
 def render_analytics(currency: str = "INR") -> None:
-    """Render interactive Analytics charts, monthly breakdown table, and CSV export."""
+    """Render interactive Analytics charts, backend trends DataFrame, and CSV export."""
     styles.render_page_header(
         "Analytics & Reports",
         "Compare income versus expenses, inspect net savings trends, and export filtered reports.",
     )
+
+    all_categories = sorted({c["name"] for c in backend.get_categories()})
 
     with st.container(border=True):
         c1, c2, c3 = st.columns([1.2, 1.8, 1.0], vertical_alignment="bottom")
@@ -232,17 +241,18 @@ def render_analytics(currency: str = "INR") -> None:
         with c2:
             selected_cats = st.multiselect(
                 "Filter Categories",
-                options=list(CATEGORIES),
-                default=list(CATEGORIES),
+                options=all_categories,
+                default=all_categories,
                 key="analytics_categories",
             )
         with c3:
             all_txs = database.get_transactions()
-            filtered_for_csv = [t for t in all_txs if t["category"] in selected_cats] if selected_cats else []
+            filtered_for_csv = [t for t in all_txs if t["category_name"] in selected_cats] if selected_cats else []
+            csv_cols = ["id", "title", "amount", "category_name", "transaction_type", "transaction_date", "notes"]
             csv_data = (
-                pd.DataFrame(filtered_for_csv).to_csv(index=False).encode("utf-8")
+                pd.DataFrame(filtered_for_csv)[csv_cols].to_csv(index=False).encode("utf-8")
                 if filtered_for_csv
-                else b"id,title,amount,category,transaction_type,date\n"
+                else b"id,title,amount,category_name,transaction_type,transaction_date,notes\n"
             )
             st.download_button(
                 "⬇ Export CSV",
@@ -270,7 +280,7 @@ def render_analytics(currency: str = "INR") -> None:
     end_iso = f"{end_ym}-{calendar.monthrange(end_year, end_month)[1]:02d}"
 
     raw_txs = database.get_transactions(start_date=start_iso, end_date=end_iso)
-    txs = [t for t in raw_txs if t["category"] in selected_cats]
+    txs = [t for t in raw_txs if t["category_name"] in selected_cats]
 
     if not txs:
         with st.container(border=True):
@@ -281,22 +291,29 @@ def render_analytics(currency: str = "INR") -> None:
             )
         return
 
-    # Aggregate filtered transactions by month
-    month_agg: dict[str, dict[str, float]] = {
-        p["ym"]: {"label": p["label"], "income": 0.0, "expense": 0.0} for p in series
-    }
-    for t in txs:
-        ym = t["date"][:7]
-        if ym in month_agg:
-            if t["transaction_type"] == "Income":
-                month_agg[ym]["income"] += float(t["amount"])
-            else:
-                month_agg[ym]["expense"] += float(t["amount"])
+    # Aggregate filtered transactions by month (or use full backend trends when all categories selected)
+    all_selected = set(selected_cats) == set(all_categories)
+    if all_selected:
+        labels = [p["label"] for p in series]
+        incomes = [p["income"] for p in series]
+        expenses = [p["expense"] for p in series]
+        nets = [p["net"] for p in series]
+    else:
+        month_agg: dict[str, dict[str, float]] = {
+            p["ym"]: {"label": p["label"], "income": 0.0, "expense": 0.0} for p in series
+        }
+        for t in txs:
+            ym = t["transaction_date"][:7]
+            if ym in month_agg:
+                if t["transaction_type"] == "Income":
+                    month_agg[ym]["income"] += float(t["amount"])
+                else:
+                    month_agg[ym]["expense"] += float(t["amount"])
+        labels = [month_agg[p["ym"]]["label"] for p in series]
+        incomes = [round(month_agg[p["ym"]]["income"], 2) for p in series]
+        expenses = [round(month_agg[p["ym"]]["expense"], 2) for p in series]
+        nets = [round(inc - exp, 2) for inc, exp in zip(incomes, expenses)]
 
-    labels = [month_agg[p["ym"]]["label"] for p in series]
-    incomes = [round(month_agg[p["ym"]]["income"], 2) for p in series]
-    expenses = [round(month_agg[p["ym"]]["expense"], 2) for p in series]
-    nets = [round(inc - exp, 2) for inc, exp in zip(incomes, expenses)]
     cum_savings: list[float] = []
     running = 0.0
     for n in nets:
@@ -376,14 +393,14 @@ def render_analytics(currency: str = "INR") -> None:
             cat_map: dict[str, float] = {}
             for t in txs:
                 if t["transaction_type"] == "Expense":
-                    cat_map[t["category"]] = cat_map.get(t["category"], 0.0) + float(t["amount"])
+                    cat_map[t["category_name"]] = cat_map.get(t["category_name"], 0.0) + float(t["amount"])
             if not cat_map:
                 styles.render_empty_state("No expenses", "No expense entries in this selection.", "📊")
             else:
                 sorted_cats = sorted(cat_map.items(), key=lambda kv: kv[1])
                 c_names = [k for k, _ in sorted_cats]
                 c_vals = [round(v, 2) for _, v in sorted_cats]
-                c_colors = [styles.CATEGORY_COLORS.get(k, styles.COLORS["primary"]) for k in c_names]
+                c_colors = [styles.get_category_meta(k)["color"] for k in c_names]
                 fig_cat = go.Figure(
                     go.Bar(
                         x=c_vals,
