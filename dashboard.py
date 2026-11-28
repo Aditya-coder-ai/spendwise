@@ -146,26 +146,28 @@ def _render_summary_cards(
         else "• Add holdings in Investments"
     )
     inv_tone = "positive" if inv_summary["count"] > 0 else "neutral"
-    card_3 = f"""
-    <div class="sw-metric-card">
-        <div>
-            <div class="sw-metric-top">
-                <div class="sw-metric-label-row">
-                    <span class="sw-icon-pill" style="background:{styles.COLORS['purple_bg']};color:{styles.COLORS['purple']};">📈</span>
-                    <span class="sw-card-title">Total Investments</span>
-                </div>
-            </div>
-            <div class="sw-metric-value">{styles.esc(styles.format_currency(inv_summary["total"], currency))}</div>
-        </div>
-        <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:8px;">
+    card_3 = styles.clean_html(
+        f"""
+        <div class="sw-metric-card">
             <div>
-                <span class="sw-trend { 'sw-trend-pos' if inv_tone == 'positive' else 'sw-trend-neutral' }">{styles.esc(inv_trend_label)}</span>
-                <div style="font-size:11px;color:{styles.COLORS['text_secondary']};margin-top:6px;">Top: {styles.esc(top_inv)}</div>
+                <div class="sw-metric-top">
+                    <div class="sw-metric-label-row">
+                        <span class="sw-icon-pill" style="background:{styles.COLORS['purple_bg']};color:{styles.COLORS['purple']};">📈</span>
+                        <span class="sw-card-title">Total Investments</span>
+                    </div>
+                </div>
+                <div class="sw-metric-value">{styles.esc(styles.format_currency(inv_summary["total"], currency))}</div>
             </div>
-            {spark_svg}
+            <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:8px;">
+                <div>
+                    <span class="sw-trend {'sw-trend-pos' if inv_tone == 'positive' else 'sw-trend-neutral'}">{styles.esc(inv_trend_label)}</span>
+                    <div style="font-size:11px;color:{styles.COLORS['text_secondary']};margin-top:6px;">Top: {styles.esc(top_inv)}</div>
+                </div>
+                {spark_svg}
+            </div>
         </div>
-    </div>
-    """
+        """
+    )
 
     # Card 4: Savings Goal
     if goals:
@@ -177,24 +179,26 @@ def _render_summary_cards(
         ring_svg = _build_progress_ring_svg(pct, ring_color)
         status_txt = "✓ Goal reached" if pct >= 100.0 else f"Target: {styles.format_currency(target, currency, decimals=0)}"
         tone_cls = "sw-trend-pos" if pct >= 100.0 else "sw-trend-warn"
-        card_4 = f"""
-        <div class="sw-metric-card">
-            <div class="sw-metric-top">
-                <div class="sw-metric-label-row">
-                    <span class="sw-icon-pill" style="background:{styles.COLORS['warning_bg']};color:{styles.COLORS['warning']};">🎯</span>
-                    <span class="sw-card-title">Savings Goal</span>
+        card_4 = styles.clean_html(
+            f"""
+            <div class="sw-metric-card">
+                <div class="sw-metric-top">
+                    <div class="sw-metric-label-row">
+                        <span class="sw-icon-pill" style="background:{styles.COLORS['warning_bg']};color:{styles.COLORS['warning']};">🎯</span>
+                        <span class="sw-card-title">Savings Goal</span>
+                    </div>
+                </div>
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+                    <div style="min-width:0;">
+                        <div style="font-size:13px;font-weight:600;color:{styles.COLORS['text_primary']};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{styles.esc(goal['name'])}</div>
+                        <div class="sw-metric-value" style="font-size:20px;margin:4px 0 6px 0;">{styles.esc(styles.format_currency(saved, currency, decimals=0))}</div>
+                        <span class="sw-trend {tone_cls}">{styles.esc(status_txt)}</span>
+                    </div>
+                    {ring_svg}
                 </div>
             </div>
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
-                <div style="min-width:0;">
-                    <div style="font-size:13px;font-weight:600;color:{styles.COLORS['text_primary']};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{styles.esc(goal['name'])}</div>
-                    <div class="sw-metric-value" style="font-size:20px;margin:4px 0 6px 0;">{styles.esc(styles.format_currency(saved, currency, decimals=0))}</div>
-                    <span class="sw-trend {tone_cls}">{styles.esc(status_txt)}</span>
-                </div>
-                {ring_svg}
-            </div>
-        </div>
-        """
+            """
+        )
     else:
         card_4 = styles.metric_card_html(
             "Savings Goal",
@@ -207,10 +211,7 @@ def _render_summary_cards(
             "Set a target in Goals to track progress",
         )
 
-    st.markdown(
-        f'<div class="sw-metrics-grid">{card_1}{card_2}{card_3}{card_4}</div>',
-        unsafe_allow_html=True,
-    )
+    styles.render_html(f'<div class="sw-metrics-grid">{card_1}{card_2}{card_3}{card_4}</div>')
 
     budget_status = dash["budget_status"]
     if budget_status["has_budget"] and budget_status["alerts"]:
@@ -243,10 +244,10 @@ def _render_monthly_expenses_chart(
     currency: str,
     navigate_to: Callable[..., None],
 ) -> None:
-    with st.container(border=True):
+    with styles.card("dash_monthly_chart"):
         h_left, h_right = st.columns([1.8, 1], vertical_alignment="center")
         with h_left:
-            st.markdown('<p class="sw-section-title">Monthly Expenses</p>', unsafe_allow_html=True)
+            styles.render_html('<p class="sw-section-title">Monthly Expenses</p>')
         with h_right:
             period_choice = st.selectbox(
                 "Period",
@@ -278,10 +279,9 @@ def _render_monthly_expenses_chart(
             direction = "higher" if pct > 0 else "lower"
             delta_note = f" · {abs(pct):.1f}% {direction} vs prior period"
 
-        st.markdown(
+        styles.render_html(
             f'<p class="sw-section-sub">Total: {styles.esc(styles.format_currency(total_period, currency))} · '
-            f'Avg/active month: {styles.esc(styles.format_currency(avg_spend, currency))}{styles.esc(delta_note)}</p>',
-            unsafe_allow_html=True,
+            f'Avg/active month: {styles.esc(styles.format_currency(avg_spend, currency))}{styles.esc(delta_note)}</p>'
         )
 
         if total_period <= 0:
@@ -337,10 +337,10 @@ def _render_monthly_expenses_chart(
 
 
 def _render_top_categories_chart(selected_year: int, selected_month: int, currency: str) -> None:
-    with st.container(border=True):
+    with styles.card("dash_categories_chart"):
         h_left, h_right = st.columns([1.4, 1], vertical_alignment="center")
         with h_left:
-            st.markdown('<p class="sw-section-title">Top Categories</p>', unsafe_allow_html=True)
+            styles.render_html('<p class="sw-section-title">Top Categories</p>')
         with h_right:
             cat_period = st.selectbox(
                 "Category period",
@@ -367,9 +367,8 @@ def _render_top_categories_chart(selected_year: int, selected_month: int, curren
         categories = summary["categories"]
         grand_total = float(backend.paise_to_rupees(summary["total_expense_paise"]))
 
-        st.markdown(
-            f'<p class="sw-section-sub">Spending distribution · {styles.esc(cat_period)}</p>',
-            unsafe_allow_html=True,
+        styles.render_html(
+            f'<p class="sw-section-sub">Spending distribution · {styles.esc(cat_period)}</p>'
         )
 
         if not categories or grand_total <= 0:
@@ -440,7 +439,7 @@ def _render_top_categories_chart(selected_year: int, selected_month: int, curren
                 </div>
                 """
             )
-        st.markdown("".join(legend_rows), unsafe_allow_html=True)
+        styles.render_html(f"<div>{''.join(legend_rows)}</div>")
 
 
 def _render_recent_transactions(
@@ -448,11 +447,11 @@ def _render_recent_transactions(
     currency: str,
     navigate_to: Callable[..., None],
 ) -> None:
-    with st.container(border=True):
+    with styles.card("dash_recent_tx"):
         h_left, h_right = st.columns([2.2, 1], vertical_alignment="center")
         with h_left:
-            st.markdown('<p class="sw-section-title">Recent Transactions</p>', unsafe_allow_html=True)
-            st.markdown('<p class="sw-section-sub">Newest entries across all categories</p>', unsafe_allow_html=True)
+            styles.render_html('<p class="sw-section-title">Recent Transactions</p>')
+            styles.render_html('<p class="sw-section-sub">Newest entries across all categories</p>')
         with h_right:
             if st.button("View all →", key="dash_view_all_tx", width="stretch"):
                 navigate_to("All Expenses")
@@ -488,7 +487,7 @@ def _render_recent_transactions(
                 "</tr>"
             )
 
-        st.markdown(
+        styles.render_html(
             f"""
             <div class="sw-table-wrap">
                 <table class="sw-table">
@@ -504,17 +503,16 @@ def _render_recent_transactions(
                     <tbody>{"".join(rows_html)}</tbody>
                 </table>
             </div>
-            """,
-            unsafe_allow_html=True,
+            """
         )
 
 
 def _render_bills_preview(currency: str, navigate_to: Callable[..., None]) -> None:
-    with st.container(border=True):
+    with styles.card("dash_bills_preview"):
         h_left, h_right = st.columns([1.6, 1], vertical_alignment="center")
         with h_left:
-            st.markdown('<p class="sw-section-title">Bills & Subscriptions</p>', unsafe_allow_html=True)
-            st.markdown('<p class="sw-section-sub">Upcoming & due commitments</p>', unsafe_allow_html=True)
+            styles.render_html('<p class="sw-section-title">Bills & Subscriptions</p>')
+            styles.render_html('<p class="sw-section-sub">Upcoming & due commitments</p>')
         with h_right:
             if st.button("Manage →", key="dash_manage_bills", width="stretch"):
                 navigate_to("Bills & Subscriptions")
@@ -556,7 +554,7 @@ def _render_bills_preview(currency: str, navigate_to: Callable[..., None]) -> No
                 </div>
                 """
             )
-        st.markdown("".join(items_html), unsafe_allow_html=True)
+        styles.render_html(f"<div>{''.join(items_html)}</div>")
 
 
 def render(currency: str = "INR", navigate_to: Callable[..., None] | None = None) -> None:
@@ -573,10 +571,7 @@ def render(currency: str = "INR", navigate_to: Callable[..., None] | None = None
 
     ctrl_left, ctrl_month, ctrl_eye = st.columns([2.2, 1.05, 0.95], vertical_alignment="center")
     with ctrl_left:
-        st.markdown(
-            '<p style="font-size:15px;font-weight:600;margin:0;">Financial Overview</p>',
-            unsafe_allow_html=True,
-        )
+        styles.render_html('<p style="font-size:15px;font-weight:600;margin:0;">Financial Overview</p>')
     with ctrl_month:
         selected_ym = st.selectbox(
             "Dashboard Month",

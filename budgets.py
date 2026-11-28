@@ -46,9 +46,8 @@ def render(currency: str = "INR") -> None:
     with st.container(border=True):
         ov_left, ov_right = st.columns([1.65, 1], gap="medium", vertical_alignment="center")
         with ov_left:
-            st.markdown(
-                f'<p class="sw-section-title">Overall Monthly Budget · {styles.esc(month_label)}</p>',
-                unsafe_allow_html=True,
+            styles.render_html(
+                f'<p class="sw-section-title">Overall Monthly Budget · {styles.esc(month_label)}</p>'
             )
             if overall_status["has_budget"]:
                 util = overall_status["utilization_pct"] or 0.0
@@ -77,7 +76,7 @@ def render(currency: str = "INR") -> None:
                     else "No warning thresholds crossed"
                 )
 
-                st.markdown(
+                styles.render_html(
                     f"""
                     <div style="margin-top:6px;">
                         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -94,14 +93,12 @@ def render(currency: str = "INR") -> None:
                             <span>{styles.esc(rem_label)}</span>
                         </div>
                     </div>
-                    """,
-                    unsafe_allow_html=True,
+                    """
                 )
             else:
-                st.markdown(
+                styles.render_html(
                     f'<p class="sw-section-sub">No overall budget configured for {styles.esc(month_label)}. '
-                    f'Recorded expenses this month: <strong>{styles.esc(styles.format_paise(overall_status["spent_paise"], currency))}</strong>.</p>',
-                    unsafe_allow_html=True,
+                    f'Recorded expenses this month: <strong>{styles.esc(styles.format_paise(overall_status["spent_paise"], currency))}</strong>.</p>'
                 )
 
         with ov_right:
@@ -137,7 +134,7 @@ def render(currency: str = "INR") -> None:
     total_spent_budgeted = sum(item["spent"] for item in progress_list)
     total_remaining = total_budgeted - total_spent_budgeted
 
-    st.markdown(
+    styles.render_html(
         f"""
         <div class="sw-metrics-grid-3">
             {styles.metric_card_html(
@@ -172,8 +169,7 @@ def render(currency: str = "INR") -> None:
                 "positive" if total_remaining >= 0 else "negative",
             )}
         </div>
-        """,
-        unsafe_allow_html=True,
+        """
     )
 
     pending_del_budget = st.session_state.get("confirm_del_budget_id")
@@ -200,10 +196,9 @@ def render(currency: str = "INR") -> None:
 
     with form_col:
         with st.container(border=True):
-            st.markdown('<p class="sw-section-title">Set Category Limit</p>', unsafe_allow_html=True)
-            st.markdown(
-                '<p class="sw-section-sub">Creating a limit for an existing category updates it.</p>',
-                unsafe_allow_html=True,
+            styles.render_html('<p class="sw-section-title">Set Category Limit</p>')
+            styles.render_html(
+                '<p class="sw-section-sub">Creating a limit for an existing category updates it.</p>'
             )
             with st.form("budget_upsert_form"):
                 selected_cat = st.selectbox("Expense Category *", options=expense_categories)
@@ -238,27 +233,24 @@ def render(currency: str = "INR") -> None:
         unbudgeted = [c for c in cat_spending if c["category"] not in budgeted_cats]
         if unbudgeted:
             with st.container(border=True):
-                st.markdown('<p class="sw-section-title">Unbudgeted Spending</p>', unsafe_allow_html=True)
-                st.markdown(
-                    '<p class="sw-section-sub">Expense categories with spending this month and no category limit set.</p>',
-                    unsafe_allow_html=True,
+                styles.render_html('<p class="sw-section-title">Unbudgeted Spending</p>')
+                styles.render_html(
+                    '<p class="sw-section-sub">Expense categories with spending this month and no category limit set.</p>'
                 )
                 for item in unbudgeted:
-                    st.markdown(
+                    styles.render_html(
                         f"""
                         <div class="sw-legend-row">
                             <div>{styles.category_badge_html(item['category'])}</div>
                             <div class="sw-legend-val">{styles.esc(styles.format_currency(item['total'], currency))}</div>
                         </div>
-                        """,
-                        unsafe_allow_html=True,
+                        """
                     )
 
     with list_col:
         with st.container(border=True):
-            st.markdown(
-                f'<p class="sw-section-title">Category Progress · {styles.esc(month_label)}</p>',
-                unsafe_allow_html=True,
+            styles.render_html(
+                f'<p class="sw-section-title">Category Progress · {styles.esc(month_label)}</p>'
             )
             if not progress_list:
                 styles.render_empty_state(
@@ -283,7 +275,7 @@ def render(currency: str = "INR") -> None:
 
                 r1, r2 = st.columns([4, 0.9], vertical_alignment="center")
                 with r1:
-                    st.markdown(
+                    styles.render_html(
                         f"""
                         <div style="padding:8px 0;">
                             <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
@@ -306,8 +298,7 @@ def render(currency: str = "INR") -> None:
                                 <span>{styles.esc(rem_text)}</span>
                             </div>
                         </div>
-                        """,
-                        unsafe_allow_html=True,
+                        """
                     )
                 with r2:
                     if st.button("Remove", key=f"budget_rm_{item['id']}", width="stretch"):

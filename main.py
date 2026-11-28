@@ -106,7 +106,7 @@ def _render_sidebar(settings: dict[str, str], has_data: bool) -> None:
     )
 
     with st.sidebar:
-        st.markdown(
+        styles.render_html(
             f"""
             <div class="sw-brand-wrap">
                 {logo_html}
@@ -115,13 +115,12 @@ def _render_sidebar(settings: dict[str, str], has_data: bool) -> None:
                     <div class="sw-brand-tag">Personal Finance</div>
                 </div>
             </div>
-            """,
-            unsafe_allow_html=True,
+            """
         )
 
         active_page = st.session_state.get("active_page", "Dashboard")
         for section_title, items in NAV_SECTIONS:
-            st.markdown(f'<p class="sw-nav-label">{styles.esc(section_title)}</p>', unsafe_allow_html=True)
+            styles.render_html(f'<p class="sw-nav-label">{styles.esc(section_title)}</p>')
             for page_key, label in items:
                 is_active = active_page == page_key
                 if st.button(
@@ -138,9 +137,8 @@ def _render_sidebar(settings: dict[str, str], has_data: bool) -> None:
         st.divider()
 
         if settings.get("demo_loaded") == "1":
-            st.markdown(
-                '<div style="margin-bottom:8px;"><span class="sw-demo-pill">Sample demo data active</span></div>',
-                unsafe_allow_html=True,
+            styles.render_html(
+                '<div style="margin-bottom:8px;"><span class="sw-demo-pill">Sample demo data active</span></div>'
             )
 
         if st.button("Load demo data", key="sidebar_load_demo", width="stretch"):
@@ -181,10 +179,10 @@ def _render_top_header(settings: dict[str, str]) -> None:
         else ""
     )
 
-    with st.container(border=True):
+    with styles.card("top_header"):
         left_col, search_col, action_col = st.columns([2.0, 1.35, 0.95], vertical_alignment="center")
         with left_col:
-            st.markdown(
+            styles.render_html(
                 f"""
                 <div>
                     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
@@ -194,8 +192,7 @@ def _render_top_header(settings: dict[str, str]) -> None:
                     </div>
                     <p class="sw-subtitle">Track your income, expenses and financial goals.</p>
                 </div>
-                """,
-                unsafe_allow_html=True,
+                """
             )
         with search_col:
             st.text_input(

@@ -300,6 +300,41 @@ class SpendWiseTestCase(unittest.TestCase):
         self.assertEqual(len(backend.get_transactions()), 1)
         self.assertEqual(backend.get_dashboard_summary(month=today_ym)["available_balance_paise"], 5_000_000)
 
+    def test_rendered_html_has_no_indented_code_blocks_or_blank_lines(self) -> None:
+        from streamlit.testing.v1 import AppTest
+
+        database.load_demo_data()
+        at = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "main.py"), default_timeout=15)
+        at.run()
+        self.assertFalse(at.exception)
+
+        nav_keys = [
+            "nav_Dashboard",
+            "nav_All Expenses",
+            "nav_Budgets",
+            "nav_Bills & Subscriptions",
+            "nav_Investments",
+            "nav_Cards",
+            "nav_Goals",
+            "nav_Insights",
+            "nav_Analytics",
+            "nav_Settings",
+            "nav_Help Center",
+        ]
+        for key in nav_keys:
+            at.sidebar.button(key=key).click().run()
+            self.assertFalse(at.exception, msg=f"Exception on {key}: {at.exception}")
+            all_md = list(at.markdown) + list(at.sidebar.markdown)
+            for md in all_md:
+                val = md.value
+                if "<" in val and ">" in val:
+                    for line in val.splitlines():
+                        self.assertNotEqual(line.strip(), "", msg=f"Blank line inside HTML block on {key}: {val[:120]}")
+                        self.assertFalse(
+                            line.startswith("    "),
+                            msg=f"4+ space indented HTML line on {key} (triggers <pre><code>): {line!r}",
+                        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

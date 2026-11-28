@@ -52,10 +52,9 @@ def _render_add_or_edit_form(all_transactions: list[dict[str, Any]]) -> None:
         st.session_state["tx_submit_token"] = str(uuid.uuid4())
 
     with st.container(border=True):
-        st.markdown(f'<p class="sw-section-title">{styles.esc(heading)}</p>', unsafe_allow_html=True)
-        st.markdown(
-            '<p class="sw-section-sub">Saved directly to SQLite via backend services with exact paise precision.</p>',
-            unsafe_allow_html=True,
+        styles.render_html(f'<p class="sw-section-title">{styles.esc(heading)}</p>')
+        styles.render_html(
+            '<p class="sw-section-sub">Saved directly to SQLite via backend services with exact paise precision.</p>'
         )
 
         # Keep Type selector reactive outside st.form so Category options always match backend type constraints
@@ -291,7 +290,7 @@ def render(currency: str = "INR") -> None:
     total_expense_paise = sum(t["amount_paise"] for t in filtered if t["transaction_type"] == "Expense")
     net_flow_paise = total_income_paise - total_expense_paise
 
-    st.markdown(
+    styles.render_html(
         f"""
         <div class="sw-metrics-grid-3">
             {styles.metric_card_html(
@@ -322,8 +321,7 @@ def render(currency: str = "INR") -> None:
                 "positive" if net_flow_paise > 0 else ("negative" if net_flow_paise < 0 else "neutral"),
             )}
         </div>
-        """,
-        unsafe_allow_html=True,
+        """
     )
 
     # Delete confirmation banner
@@ -358,7 +356,7 @@ def render(currency: str = "INR") -> None:
             st.session_state["confirm_delete_tx_id"] = None
 
     with st.container(border=True):
-        st.markdown('<p class="sw-section-title">Transaction Ledger</p>', unsafe_allow_html=True)
+        styles.render_html('<p class="sw-section-title">Transaction Ledger</p>')
 
         if not all_transactions:
             styles.render_empty_state(
@@ -400,13 +398,13 @@ def render(currency: str = "INR") -> None:
                     if tx.get("notes")
                     else ""
                 )
-                st.markdown(f"**{styles.esc(tx['title'])}**{notes_html}", unsafe_allow_html=True)
+                styles.render_html(f"<div><strong>{styles.esc(tx['title'])}</strong>{notes_html}</div>")
             with c2:
-                st.markdown(styles.category_badge_html(tx["category_name"]), unsafe_allow_html=True)
+                styles.render_html(styles.category_badge_html(tx["category_name"]))
             with c3:
                 st.caption(styles.format_date_display(tx["transaction_date"]))
             with c4:
-                st.markdown(styles.type_badge_html(tx["transaction_type"]), unsafe_allow_html=True)
+                styles.render_html(styles.type_badge_html(tx["transaction_type"]))
             with c5:
                 is_inc = tx["transaction_type"] == "Income"
                 cls = "sw-amount-pos" if is_inc else "sw-amount-neg"
@@ -415,7 +413,7 @@ def render(currency: str = "INR") -> None:
                     currency=currency,
                     show_sign=True,
                 )
-                st.markdown(f'<span class="{cls}">{styles.esc(amt_str)}</span>', unsafe_allow_html=True)
+                styles.render_html(f'<span class="{cls}">{styles.esc(amt_str)}</span>')
             with c6:
                 act1, act2 = st.columns(2)
                 with act1:
@@ -436,11 +434,10 @@ def render(currency: str = "INR") -> None:
                     st.session_state["tx_page_num"] = page_num - 1
                     st.rerun()
             with p2:
-                st.markdown(
+                styles.render_html(
                     f'<div style="text-align:center;font-size:12px;color:{styles.COLORS["text_secondary"]};">'
                     f"Page {page_num} of {total_pages} · Showing {start_idx + 1}–{start_idx + len(page_rows)} of {len(filtered)}"
-                    "</div>",
-                    unsafe_allow_html=True,
+                    "</div>"
                 )
             with p3:
                 if st.button("Next →", disabled=page_num >= total_pages, key="tx_next_pg", width="stretch"):

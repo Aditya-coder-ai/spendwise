@@ -68,7 +68,7 @@ def render_insights(currency: str = "INR") -> None:
     expense_breakdown = dr_summary["expense_breakdown"]
     top_cat = expense_breakdown[0] if expense_breakdown else None
 
-    st.markdown(
+    styles.render_html(
         f"""
         <div class="sw-metrics-grid">
             {styles.metric_card_html(
@@ -112,17 +112,15 @@ def render_insights(currency: str = "INR") -> None:
                 "neutral",
             )}
         </div>
-        """,
-        unsafe_allow_html=True,
+        """
     )
 
     c_left, c_right = st.columns(2, gap="medium")
     with c_left:
         with st.container(border=True):
-            st.markdown('<p class="sw-section-title">Category Breakdown Summary</p>', unsafe_allow_html=True)
-            st.markdown(
-                f'<p class="sw-section-sub">Observed spending across categories ({styles.esc(period_choice)})</p>',
-                unsafe_allow_html=True,
+            styles.render_html('<p class="sw-section-title">Category Breakdown Summary</p>')
+            styles.render_html(
+                f'<p class="sw-section-sub">Observed spending across categories ({styles.esc(period_choice)})</p>'
             )
             if not expense_breakdown or expense_paise <= 0:
                 styles.render_empty_state("No expenses recorded", "No expense categories to summarize.", "🏷")
@@ -130,7 +128,7 @@ def render_insights(currency: str = "INR") -> None:
                 for item in expense_breakdown:
                     share = float(item["percentage"])
                     color = styles.get_category_meta(item["category_name"])["color"]
-                    st.markdown(
+                    styles.render_html(
                         f"""
                         <div style="margin-bottom:12px;">
                             <div style="display:flex;justify-content:space-between;align-items:center;font-size:13px;">
@@ -143,16 +141,14 @@ def render_insights(currency: str = "INR") -> None:
                                 <div class="sw-progress-fill" style="width:{share:.1f}%;background:{color};"></div>
                             </div>
                         </div>
-                        """,
-                        unsafe_allow_html=True,
+                        """
                     )
 
     with c_right:
         with st.container(border=True):
-            st.markdown('<p class="sw-section-title">Observed Period Highlights</p>', unsafe_allow_html=True)
-            st.markdown(
-                '<p class="sw-section-sub">Factual takeaways computed directly via backend report services</p>',
-                unsafe_allow_html=True,
+            styles.render_html('<p class="sw-section-title">Observed Period Highlights</p>')
+            styles.render_html(
+                '<p class="sw-section-sub">Factual takeaways computed directly via backend report services</p>'
             )
 
             today = date.today()
@@ -323,8 +319,8 @@ def render_analytics(currency: str = "INR") -> None:
     chart_a, chart_b = st.columns(2, gap="medium")
     with chart_a:
         with st.container(border=True):
-            st.markdown('<p class="sw-section-title">Income vs. Expenses</p>', unsafe_allow_html=True)
-            st.markdown('<p class="sw-section-sub">Monthly cash inflow compared against spending</p>', unsafe_allow_html=True)
+            styles.render_html('<p class="sw-section-title">Income vs. Expenses</p>')
+            styles.render_html('<p class="sw-section-sub">Monthly cash inflow compared against spending</p>')
             max_y = max(max(incomes, default=0), max(expenses, default=0), 100.0)
             tickvals, ticktext = styles.build_indian_y_ticks(max_y * 1.12, currency=currency)
             fig_iv = go.Figure(
@@ -354,8 +350,8 @@ def render_analytics(currency: str = "INR") -> None:
 
     with chart_b:
         with st.container(border=True):
-            st.markdown('<p class="sw-section-title">Savings Trend</p>', unsafe_allow_html=True)
-            st.markdown('<p class="sw-section-sub">Monthly net balance & cumulative savings trajectory</p>', unsafe_allow_html=True)
+            styles.render_html('<p class="sw-section-title">Savings Trend</p>')
+            styles.render_html('<p class="sw-section-sub">Monthly net balance & cumulative savings trajectory</p>')
             fig_sav = go.Figure()
             fig_sav.add_trace(
                 go.Scatter(
@@ -389,7 +385,7 @@ def render_analytics(currency: str = "INR") -> None:
     cat_col, table_col = st.columns([1.05, 1.35], gap="medium")
     with cat_col:
         with st.container(border=True):
-            st.markdown('<p class="sw-section-title">Category Spend Comparison</p>', unsafe_allow_html=True)
+            styles.render_html('<p class="sw-section-title">Category Spend Comparison</p>')
             cat_map: dict[str, float] = {}
             for t in txs:
                 if t["transaction_type"] == "Expense":
@@ -420,7 +416,7 @@ def render_analytics(currency: str = "INR") -> None:
 
     with table_col:
         with st.container(border=True):
-            st.markdown('<p class="sw-section-title">Monthly Summary Table</p>', unsafe_allow_html=True)
+            styles.render_html('<p class="sw-section-title">Monthly Summary Table</p>')
             table_rows = [
                 {
                     "Month": lbl,

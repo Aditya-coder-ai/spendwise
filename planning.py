@@ -1,4 +1,4 @@
-﻿"""Bills & Subscriptions, Investments, Goals, and safe Payment Cards pages."""
+"""Bills & Subscriptions, Investments, Goals, and safe Payment Cards pages."""
 
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ def render_bills(currency: str = "INR") -> None:
     due_soon = [b for b in bills if b["status"] == "Upcoming" and b["next_due_date"] <= soon_cutoff]
     overdue = [b for b in bills if b["status"] == "Overdue" or (b["status"] == "Upcoming" and b["next_due_date"] < today.isoformat())]
 
-    st.markdown(
+    styles.render_html(
         f"""
         <div class="sw-metrics-grid-3">
             {styles.metric_card_html(
@@ -82,8 +82,7 @@ def render_bills(currency: str = "INR") -> None:
                 "negative" if overdue else "positive",
             )}
         </div>
-        """,
-        unsafe_allow_html=True,
+        """
     )
 
     pending_del = st.session_state.get("confirm_del_bill_id")
@@ -116,9 +115,8 @@ def render_bills(currency: str = "INR") -> None:
 
     with form_col:
         with st.container(border=True):
-            st.markdown(
-                f'<p class="sw-section-title">{"Edit Bill" if is_edit else "Add Bill / Subscription"}</p>',
-                unsafe_allow_html=True,
+            styles.render_html(
+                f'<p class="sw-section-title">{"Edit Bill" if is_edit else "Add Bill / Subscription"}</p>'
             )
             with st.form(f"bill_form_{editing_id or 'new'}"):
                 b_name = st.text_input(
@@ -178,7 +176,7 @@ def render_bills(currency: str = "INR") -> None:
 
     with list_col:
         with st.container(border=True):
-            st.markdown('<p class="sw-section-title">Scheduled Bills</p>', unsafe_allow_html=True)
+            styles.render_html('<p class="sw-section-title">Scheduled Bills</p>')
             log_tx_on_pay = st.checkbox(
                 "Also record an Expense transaction when marking a bill paid",
                 value=True,
@@ -206,18 +204,16 @@ def render_bills(currency: str = "INR") -> None:
 
                 c1, c2, c3 = st.columns([2.2, 1.1, 1.5], vertical_alignment="center")
                 with c1:
-                    st.markdown(
-                        f"**{styles.esc(bill['name'])}**  \n"
-                        f"<span style='font-size:12px;color:{styles.COLORS['text_secondary']};'>"
-                        f"{styles.esc(bill['billing_cycle'])} · {styles.esc(due_hint)}</span>",
-                        unsafe_allow_html=True,
+                    styles.render_html(
+                        f"<div><strong>{styles.esc(bill['name'])}</strong>"
+                        f"<br><span style='font-size:12px;color:{styles.COLORS['text_secondary']};'>"
+                        f"{styles.esc(bill['billing_cycle'])} · {styles.esc(due_hint)}</span></div>"
                     )
                 with c2:
-                    st.markdown(
-                        f"<div style='font-weight:600;font-variant-numeric:tabular-nums;'>"
+                    styles.render_html(
+                        f"<div><div style='font-weight:600;font-variant-numeric:tabular-nums;'>"
                         f"{styles.esc(styles.format_currency(bill['amount'], currency))}</div>"
-                        f"<div style='margin-top:4px;'>{styles.status_badge_html(bill['status'])}</div>",
-                        unsafe_allow_html=True,
+                        f"<div style='margin-top:4px;'>{styles.status_badge_html(bill['status'])}</div></div>"
                     )
                 with c3:
                     b1, b2, b3 = st.columns(3)
@@ -258,7 +254,7 @@ def render_investments(currency: str = "INR") -> None:
     )
 
     top_type = summary["by_type"][0]["investment_type"] if summary["by_type"] else "—"
-    st.markdown(
+    styles.render_html(
         f"""
         <div class="sw-metrics-grid-3">
             {styles.metric_card_html(
@@ -289,8 +285,7 @@ def render_investments(currency: str = "INR") -> None:
                 "neutral",
             )}
         </div>
-        """,
-        unsafe_allow_html=True,
+        """
     )
 
     pending_del = st.session_state.get("confirm_del_inv_id")
@@ -322,9 +317,8 @@ def render_investments(currency: str = "INR") -> None:
 
     with col_form:
         with st.container(border=True):
-            st.markdown(
-                f'<p class="sw-section-title">{"Edit Investment" if is_edit else "Add Investment"}</p>',
-                unsafe_allow_html=True,
+            styles.render_html(
+                f'<p class="sw-section-title">{"Edit Investment" if is_edit else "Add Investment"}</p>'
             )
             with st.form(f"inv_form_{editing_id or 'new'}"):
                 i_name = st.text_input(
@@ -388,8 +382,8 @@ def render_investments(currency: str = "INR") -> None:
 
     with col_chart:
         with st.container(border=True):
-            st.markdown('<p class="sw-section-title">Recorded Allocation</p>', unsafe_allow_html=True)
-            st.markdown('<p class="sw-section-sub">Distribution across recorded investment types</p>', unsafe_allow_html=True)
+            styles.render_html('<p class="sw-section-title">Recorded Allocation</p>')
+            styles.render_html('<p class="sw-section-sub">Distribution across recorded investment types</p>')
             if not summary["by_type"]:
                 styles.render_empty_state(
                     "No investments recorded yet",
@@ -427,7 +421,7 @@ def render_investments(currency: str = "INR") -> None:
                 st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
 
     with st.container(border=True):
-        st.markdown('<p class="sw-section-title">Recorded Holdings</p>', unsafe_allow_html=True)
+        styles.render_html('<p class="sw-section-title">Recorded Holdings</p>')
         if not holdings:
             styles.render_empty_state("No holdings yet", "Your recorded investments will appear here.", "💼")
             return
@@ -440,20 +434,18 @@ def render_investments(currency: str = "INR") -> None:
                     if inv["notes"]
                     else ""
                 )
-                st.markdown(f"**{styles.esc(inv['name'])}**{notes_html}", unsafe_allow_html=True)
+                styles.render_html(f"<div><strong>{styles.esc(inv['name'])}</strong>{notes_html}</div>")
             with c2:
-                st.markdown(
+                styles.render_html(
                     f'<span class="sw-badge" style="background:{styles.COLORS["purple_bg"]};color:{styles.COLORS["purple"]};">'
-                    f'{styles.esc(inv["investment_type"])}</span>',
-                    unsafe_allow_html=True,
+                    f'{styles.esc(inv["investment_type"])}</span>'
                 )
             with c3:
                 st.caption(styles.format_date_display(inv["date"]))
             with c4:
-                st.markdown(
+                styles.render_html(
                     f"<span style='font-weight:600;font-variant-numeric:tabular-nums;'>"
-                    f"{styles.esc(styles.format_currency(inv['amount'], currency))}</span>",
-                    unsafe_allow_html=True,
+                    f"{styles.esc(styles.format_currency(inv['amount'], currency))}</span>"
                 )
             with c5:
                 b1, b2 = st.columns(2)
@@ -485,7 +477,7 @@ def render_goals(currency: str = "INR") -> None:
     total_saved = sum(g["current_amount"] for g in goals)
     overall_pct = (total_saved / total_target) * 100.0 if total_target > 0 else 0.0
 
-    st.markdown(
+    styles.render_html(
         f"""
         <div class="sw-metrics-grid-3">
             {styles.metric_card_html(
@@ -516,8 +508,7 @@ def render_goals(currency: str = "INR") -> None:
                 "neutral",
             )}
         </div>
-        """,
-        unsafe_allow_html=True,
+        """
     )
 
     pending_del = st.session_state.get("confirm_del_goal_id")
@@ -549,9 +540,8 @@ def render_goals(currency: str = "INR") -> None:
 
     with col_form:
         with st.container(border=True):
-            st.markdown(
-                f'<p class="sw-section-title">{"Edit Savings Goal" if is_edit else "Create Savings Goal"}</p>',
-                unsafe_allow_html=True,
+            styles.render_html(
+                f'<p class="sw-section-title">{"Edit Savings Goal" if is_edit else "Create Savings Goal"}</p>'
             )
             with st.form(f"goal_form_{editing_id or 'new'}"):
                 g_name = st.text_input(
@@ -610,7 +600,7 @@ def render_goals(currency: str = "INR") -> None:
 
     with col_list:
         with st.container(border=True):
-            st.markdown('<p class="sw-section-title">Your Goals</p>', unsafe_allow_html=True)
+            styles.render_html('<p class="sw-section-title">Your Goals</p>')
             if not goals:
                 styles.render_empty_state(
                     "No savings goals yet",
@@ -661,15 +651,14 @@ def render_goals(currency: str = "INR") -> None:
                     )
                     rem_amt = max(0.0, target_amt - saved_amt)
                     status_line = "✓ Target reached!" if pct >= 100.0 else f"{styles.format_currency(rem_amt, currency)} remaining"
-                    st.markdown(
-                        f"<div style='font-size:15px;font-weight:600;color:{styles.COLORS['text_primary']};'>"
+                    styles.render_html(
+                        f"<div><div style='font-size:15px;font-weight:600;color:{styles.COLORS['text_primary']};'>"
                         f"{styles.esc(goal['name'])}{primary_badge}</div>"
                         f"<div style='font-size:13px;font-weight:600;margin-top:4px;font-variant-numeric:tabular-nums;'>"
                         f"{styles.esc(styles.format_currency(saved_amt, currency))} "
                         f"<span style='color:{styles.COLORS['text_secondary']};font-weight:400;'>/ {styles.esc(styles.format_currency(target_amt, currency))}</span></div>"
                         f"<div style='font-size:12px;color:{styles.COLORS['text_secondary']};margin-top:4px;'>"
-                        f"Target: {styles.esc(styles.format_date_display(goal['target_date']))} · {styles.esc(status_line)}</div>",
-                        unsafe_allow_html=True,
+                        f"Target: {styles.esc(styles.format_date_display(goal['target_date']))} · {styles.esc(status_line)}</div></div>"
                     )
 
                 with r_ctrl:
@@ -755,9 +744,8 @@ def render_cards(currency: str = "INR") -> None:
 
     with col_form:
         with st.container(border=True):
-            st.markdown(
-                f'<p class="sw-section-title">{"Edit Card" if is_edit else "Add Card Metadata"}</p>',
-                unsafe_allow_html=True,
+            styles.render_html(
+                f'<p class="sw-section-title">{"Edit Card" if is_edit else "Add Card Metadata"}</p>'
             )
             with st.form(f"card_form_{editing_id or 'new'}"):
                 c_nick = st.text_input(
@@ -823,7 +811,7 @@ def render_cards(currency: str = "INR") -> None:
 
     with col_cards:
         with st.container(border=True):
-            st.markdown('<p class="sw-section-title">Saved Cards</p>', unsafe_allow_html=True)
+            styles.render_html('<p class="sw-section-title">Saved Cards</p>')
             if not cards:
                 styles.render_empty_state(
                     "No cards added yet",
@@ -838,7 +826,7 @@ def render_cards(currency: str = "INR") -> None:
                     if card["monthly_limit"] > 0
                     else "No limit set"
                 )
-                st.markdown(
+                styles.render_html(
                     f"""
                     <div class="sw-card-tile" style="margin-bottom:10px;">
                         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
@@ -863,8 +851,7 @@ def render_cards(currency: str = "INR") -> None:
                             </div>
                         </div>
                     </div>
-                    """,
-                    unsafe_allow_html=True,
+                    """
                 )
                 a1, a2, _ = st.columns([0.8, 0.8, 3])
                 with a1:

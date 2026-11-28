@@ -1,4 +1,4 @@
-﻿"""Settings and Help Center pages for SpendWise."""
+"""Settings and Help Center pages for SpendWise."""
 
 from __future__ import annotations
 
@@ -21,10 +21,9 @@ def render_settings() -> None:
     left, right = st.columns([1.2, 1], gap="medium")
     with left:
         with st.container(border=True):
-            st.markdown('<p class="sw-section-title">Profile & Display Preferences</p>', unsafe_allow_html=True)
-            st.markdown(
-                '<p class="sw-section-sub">Preferences are saved locally in your SQLite database.</p>',
-                unsafe_allow_html=True,
+            styles.render_html('<p class="sw-section-title">Profile & Display Preferences</p>')
+            styles.render_html(
+                '<p class="sw-section-sub">Preferences are saved locally in your SQLite database.</p>'
             )
             with st.form("settings_form"):
                 name_val = st.text_input(
@@ -58,10 +57,9 @@ def render_settings() -> None:
 
     with right:
         with st.container(border=True):
-            st.markdown('<p class="sw-section-title">Sample Data & Storage</p>', unsafe_allow_html=True)
-            st.markdown(
-                '<p class="sw-section-sub">Load realistic sample records for evaluation or reset to an empty database.</p>',
-                unsafe_allow_html=True,
+            styles.render_html('<p class="sw-section-title">Sample Data & Storage</p>')
+            styles.render_html(
+                '<p class="sw-section-sub">Load realistic sample records for evaluation or reset to an empty database.</p>'
             )
             st.caption(f"Local database path: `{database.get_db_path()}`")
 
@@ -150,9 +148,8 @@ def render_help_center() -> None:
 
     for title, body in matched:
         with st.container(border=True):
-            st.markdown(f'<p class="sw-section-title">{styles.esc(title)}</p>', unsafe_allow_html=True)
-            st.markdown(
+            styles.render_html(f'<p class="sw-section-title">{styles.esc(title)}</p>')
+            styles.render_html(
                 f'<p style="font-size:13px;color:{styles.COLORS["text_secondary"]};margin:4px 0 0 0;line-height:1.55;">'
-                f'{styles.esc(body)}</p>',
-                unsafe_allow_html=True,
+                f'{styles.esc(body)}</p>'
             )

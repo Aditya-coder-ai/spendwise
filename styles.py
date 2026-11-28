@@ -389,8 +389,14 @@ def inject_global_styles() -> None:
         outline-offset: 2px !important;
     }}
 
+    /* Hide empty markdown wrapper produced by CSS injection */
+    [data-testid="stElementContainer"]:has(style) {{
+        display: none !important;
+    }}
+
     /* Native Streamlit bordered containers -> crisp SpendWise white cards */
-    [data-testid="stVerticalBlockBorderWrapper"] {{
+    [data-testid="stVerticalBlockBorderWrapper"],
+    [class*="st-key-sw_card_"] {{
         background-color: {COLORS['surface']} !important;
         border: 1px solid {COLORS['border']} !important;
         border-radius: 14px !important;
@@ -475,12 +481,14 @@ def inject_global_styles() -> None:
         grid-template-columns: repeat(4, minmax(0, 1fr));
         gap: 14px;
         margin-bottom: 14px;
+        align-items: stretch;
     }}
     .sw-metrics-grid-3 {{
         display: grid;
         grid-template-columns: repeat(3, minmax(0, 1fr));
         gap: 14px;
         margin-bottom: 14px;
+        align-items: stretch;
     }}
     .sw-metric-card {{
         background: {COLORS['surface']};
@@ -491,7 +499,9 @@ def inject_global_styles() -> None:
         display: flex;
         flex-direction: column;
         justify-content: space-between;
-        min-height: 128px;
+        min-height: 132px;
+        height: 100%;
+        box-sizing: border-box;
     }}
     .sw-metric-top {{
         display: flex;
@@ -756,12 +766,32 @@ def inject_global_styles() -> None:
     }}
     </style>
     """
-    st.markdown(css, unsafe_allow_html=True)
+    st.markdown(clean_html(css), unsafe_allow_html=True)
 
 
 # ---------------------------------------------------------------------------
 # Reusable HTML Component Helpers
 # ---------------------------------------------------------------------------
+
+
+def clean_html(markup: str) -> str:
+    """Strip indentation and blank lines so CommonMark never parses HTML as <pre><code>."""
+    return "\n".join(line.strip() for line in markup.splitlines() if line.strip())
+
+
+def card(key: str) -> Any:
+    """Return a white bordered SpendWise card container."""
+    return st.container(border=True, key=f"sw_card_{key}")
+
+
+def render_html(markup: str) -> None:
+    """Render normalized HTML safely without triggering Markdown code-block rules."""
+    cleaned = clean_html(markup)
+    if not cleaned:
+        return
+    if not cleaned.lstrip().startswith(("<div", "<p", "<h", "<table", "<ul", "<ol", "<section", "<style")):
+        cleaned = f"<div>{cleaned}</div>"
+    st.markdown(cleaned, unsafe_allow_html=True)
 
 
 def esc(value: Any) -> str:
@@ -774,7 +804,7 @@ def render_page_header(title: str, subtitle: str, right_badge: str = "") -> None
     badge_html = (
         f'<span class="sw-date-pill">{esc(right_badge)}</span>' if right_badge else ""
     )
-    st.markdown(
+    render_html(
         f"""
         <div class="sw-page-head">
             <div>
@@ -783,8 +813,7 @@ def render_page_header(title: str, subtitle: str, right_badge: str = "") -> None
             </div>
             {badge_html}
         </div>
-        """,
-        unsafe_allow_html=True,
+        """
     )
 
 
@@ -811,23 +840,25 @@ def metric_card_html(
         if sub_note
         else ""
     )
-    return f"""
-    <div class="sw-metric-card">
-        <div>
-            <div class="sw-metric-top">
-                <div class="sw-metric-label-row">
-                    <span class="sw-icon-pill" style="background:{icon_bg};color:{icon_color};">{esc(icon)}</span>
-                    <span class="sw-card-title">{esc(title)}</span>
+    return clean_html(
+        f"""
+        <div class="sw-metric-card">
+            <div>
+                <div class="sw-metric-top">
+                    <div class="sw-metric-label-row">
+                        <span class="sw-icon-pill" style="background:{icon_bg};color:{icon_color};">{esc(icon)}</span>
+                        <span class="sw-card-title">{esc(title)}</span>
+                    </div>
                 </div>
+                <div class="sw-metric-value">{esc(value)}</div>
             </div>
-            <div class="sw-metric-value">{esc(value)}</div>
+            <div>
+                <span class="sw-trend {tone_class}">{esc(trend_text)}</span>
+                {sub_html}
+            </div>
         </div>
-        <div>
-            <span class="sw-trend {tone_class}">{esc(trend_text)}</span>
-            {sub_html}
-        </div>
-    </div>
-    """
+        """
+    )
 
 
 def category_badge_html(category: str) -> str:
@@ -870,15 +901,14 @@ def status_badge_html(status: str) -> str:
 
 def render_empty_state(title: str, description: str, icon: str = "📭") -> None:
     """Render a friendly, clean empty state card."""
-    st.markdown(
+    render_html(
         f"""
         <div class="sw-empty-state">
             <div class="sw-empty-icon">{esc(icon)}</div>
             <p class="sw-empty-title">{esc(title)}</p>
             <p class="sw-empty-desc">{esc(description)}</p>
         </div>
-        """,
-        unsafe_allow_html=True,
+        """
     )
 
 
